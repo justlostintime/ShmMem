@@ -1,3 +1,14 @@
+* Tue Dec 08 2026 brian <justlostintime@gmail.com> 2.4.2
+- Fixed notify queues: a process's queue was freed while other variables' pid lists still pointed at it, so
+  every write of those variables raised "List/Queue - the list was freed"
+- Closing a segment now takes the process's queue out of every list it is in, then frees it (before, it was
+  never freed, and closing and opening the segment again in the same process left a queue that grew unread)
+- A program that ends without Shm.End or crashes has its queue removed and freed at the next write of a
+  variable it watched
+
+* Sat Nov 21 2026 brian <justlostintime@gmail.com> 2.4.1
+- Name space and seperator build
+
 * Tue Nov 17 2026 brian <justlostintime@gmail.com> 2.4.0
 - NEW : Namespaces, other named shared memory segments reached through the variable name and shared with
   other programs as needed. ns?x is x in the namespace ns, a?b?x is x in the namespace b of the namespace a.

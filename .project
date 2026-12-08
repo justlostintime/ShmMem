@@ -1,7 +1,7 @@
 # Gambas Project File 3.0
 Title=ShmMem
 Startup=NameSpaceExample
-Version=2.4.1
+Version=2.4.2
 Component=gb.args
 Component=gb.dbus
 Component=gb.eval
@@ -23,8 +23,9 @@ Address=justlostintime@gmail.com
 Url=https://github.com/justlostintime
 License=GPL-2.0-or-later
 Prefix=1
-PackageName=westwood-shmmem-2.2.8
-PackageLastVersion="2.2.8"
+PackageName=westwood-shmmem-2.4.1
+PackageVersion=2
+PackageLastVersion="2.4.1"
 CreateEachDirectory=1
 RuntimeVersion="3.20"
 Packager=1
