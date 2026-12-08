@@ -516,6 +516,9 @@ Public Sub _free()
     ' Check if this task owns the shared memory, the first in owns it
     If vars = Null Or If Local_PID <> Application.id Then Return
 
+    Vars._free()                                                ' the symbol table first, while the segment is still valid:
+    Vars = Null                                                 ' its notify queue leaves the pid lists before it is freed
+
     ' the first shared memory segment can become the default memory segment
     ' as the owner is deleted of each segment the default memory segment becomes the previous
     ' block of memory
@@ -532,9 +535,6 @@ Public Sub _free()
             shmMem.objects["default"] = shmMem.Objects[shmMem.objects.First]                                                       ' just assign the next one as the default
         Endif
     Endif
-
-    If vars Then Vars._free()                                                 ' free the symbol table
-    Vars = Null
 
     If myvarmem And If MyVarMem.IsValid Then MyVarMem._free()                       ' Value storage manger freed
     MyVarMem = Null

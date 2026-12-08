@@ -297,7 +297,7 @@ Public Sub _free()
 
     SymTblMem = Null
     VarMem = Null
-    If NotifyVars <> Null Then NotifyVars.Detach()                ' the process notify pipe holds it while it waits
+    If NotifyVars <> Null Then NotifyVars.Close()                 ' out of every pid list, its queue freed, the pipe closed
     NotifyVars = Null
     SymMem = Null
     SymInfo = Null
@@ -1080,6 +1080,19 @@ Public Sub _next() As Variant
     Endif
 
     Return VarMem[SymMem.Table[Enum.index].Address]
+
+End
+
+'' The pid list of every variable some process waits for: the addresses, for ShmNotify to clean up after a process
+'' that died
+Public Sub NotifyLists() As Pointer[]
+
+    Dim aLists As New Pointer[]
+
+    For i As Integer = 0 To SymInfo.Count - 1
+        If SymMem.Table[i].NotifyBlock <> 0 Then aLists.Add(SymMem.Table[i].NotifyBlock)
+    Next
+    Return aLists
 
 End
 

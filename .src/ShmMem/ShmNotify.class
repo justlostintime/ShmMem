@@ -58,6 +58,10 @@ Public SymMem As ShmSymbolTable = Null     ''  The Symbol Table holding variable
 Private NotifyQueue As ShmList = Null                '' the shared memory queue used to store requests
 Private NotifyVars As Collection = Null                '' The local copy of all variables to be notified of
 Private MyAppId As Long = 0                                 '' This variable defines the current tasks identity
+Private $cPidQueues As New Collection                       '' address -> address of each variable's pid list our queue is in
+' Our queue is in the pid list of every variable we wait for. It is freed only after it left all of them: a writer
+' reads the queue's address from a pid list and writes into the queue while it holds that list's lock
+Private Const DeadTag As String = "nq_dead"                 '' the queue of a process that died, one process frees it
 
 '' Create a new notify queue for this symbol table
 '' This is called by the Symbol table to create the notify queue for new variable creation
@@ -68,7 +72,9 @@ Public Sub _New(VariableMemory As ShmVarStorage, Optional SymbolMemory As ShmSym
 
 End
 
-Public Sub _free()
+'' Leave the pid list of every variable we wait for, free our queue and close the pipes. ShmSymbolTable._free calls
+'' it when the segment closes: the ShmNotifyEntry objects refer to us, so _free alone never came
+Public Sub Close()
 
     Detach()
     If MyAppId <> Application.Id Then NotifyQueue = Null        ' a forked Task: the queue is its parent's, it must not free it
@@ -76,15 +82,21 @@ Public Sub _free()
         Try Close hPipe
     Next
     $cPipes.Clear()
-    If VarMem.IsValid Then
-        If NotifyQueue <> Null Then
-            NotifyQueue.free()
-        Endif
-
-        NotifyQueue = Null
-        VarMem = Null
-        SymMem = Null
+    If VarMem <> Null And If VarMem.IsValid And If NotifyQueue <> Null Then
+        Unregister()
+        Try NotifyQueue.Free(True)                          ' global: Free() alone keeps it
     Endif
+    NotifyQueue = Null
+    NotifyVars = Null
+    $cPidQueues.Clear()
+    VarMem = Null
+    SymMem = Null
+
+End
+
+Public Sub _free()
+
+    Close()
 
 End
 
@@ -131,6 +143,7 @@ Public Sub Notify(SymEntry As Symbol, CallObject As Variant, CallFunc As String,
         ' The AppID is the value of the entry and q-address is the extended id of the element
         PidQueue.Add(MyAppId, NotifyQueue.Address, "Nq[" & SymName & "]" & Str(myappid))
     Endif
+    $cPidQueues[CStr(PidQueue.Address)] = PidQueue.Address
 
     '' Update the local list of variables waiting for dispatch notification
     If tag = "" Then
@@ -222,8 +235,10 @@ Public Sub NotifyStop(SymEntry As Symbol, CallObject As Object, Optional CallFun
             PidQueue = New ShmList(VarMem, SymEntry.NotifyBlock)
             Try value = PidQueue.RemoveExtId(NotifyQueue.Address)                  ' remove the notify request  from the list of pid entries for this variable
             If Not Error Then
+                If $cPidQueues.Exist(CStr(PidQueue.Address)) Then $cPidQueues.Remove(CStr(PidQueue.Address))
                 If NotifyVars.count = 0 Then
-                    NotifyQueue.free()
+                    Unregister()                        ' in no pid list any more: it can go
+                    NotifyQueue.Free(True)              ' global: Free() alone keeps it
                     NotifyVars = Null
                     NotifyQueue = Null
                     Detach()                            ' nothing left to wait for
@@ -382,73 +397,122 @@ End
 
 '' Called by the symbol table when ever a variable changes value
 '' This only supports variables not direct memory values
+'' The change goes on the queue of each process waiting, then one byte into its pipe. All under the lock of the pid
+'' list: a process leaving the list (ShmNotify._free, NotifyStop) takes the same lock before its queue is freed, so
+'' a queue found in the list is never freed under us. The entry of a process that is gone is removed; the first to
+'' find it frees the queue once it left every list
 Public Sub SignalEach(Sym As Symbol, Optional tag As String = "")
 
-    Static TaskQueueRemoved As New Collection(gb.ignoreCase)
-
-    Dim PidQueue As ShmList
-    Dim UserQueue As ShmList
-    Dim SymName As String = ""
-    Dim Pid As Integer
+    Dim PidQueue, UserQueue As ShmList
+    Dim SymName As String = Sym.Name.ToString()
+    Dim aPids As New Integer[]
+    Dim aQueues, aDead As New Pointer[]
+    Dim aWake As New Integer[]
+    Dim i As Integer
+    Dim bLocked As Boolean
 
     CheckNotify()                                               ' a program writing in a loop gets its own changes here, its queue
     ' grew until the memory was full when only the event loop delivered
     If Sym.NotifyBlock = 0 Then Return
 
-    PidQueue = New ShmList(VarMem, Sym.NotifyBlock)                                                           ' get the list of pids waiting for this variable to change
+    If SymName Begins "#" Then SymName &= ";" & tag
 
-    For Each Pid In PidQueue                                                                                            ' loop over each of the ids waiting a notification
-        SymName = sym.name.tostring()
-        userqueue = New ShmList(VarMem, PidQueue.Key_ExtendedId)                                  ' get the notifyqueue for each task waiting for notification
-        If symname[0] = "#" Then
-            symname = symname & ";" & tag
-        Else If tag = "" Then
-            tag = SymName & ":" & Str(PID)
-        Endif
-        userqueue.Add(SymName, 0, Tag)                                                                                           ' set an entry onto requesting tasks  queue, slow should use an integer instead
+    PidQueue = New ShmList(VarMem, Sym.NotifyBlock)             ' the processes waiting for this variable
+    PidQueue.Lock()
+    bLocked = True
+    For Each i In PidQueue
+        aPids.Add(i)
+        aQueues.Add(PidQueue.Key_ExtendedId)                    ' the queue of that process
     Next
 
-    Dim RemoveSet As New Pointer[]
-
-    For Each Pid In PidQueue
-
-        If Not NotifyPid(Pid) Then                              ' the change is on its queue, tell it through its pipe
-            RemoveSet.Add(pid)                                  ' gone: cleaned up below, the list can not change while it is read
+    For i = 0 To aPids.Max
+        If Not Exist("/proc/" & CStr(aPids[i])) Then            ' gone without leaving the list: killed, or crashed
+            If ClaimDead(aQueues[i], aPids[i]) Then aDead.Add(aQueues[i])
+            Try PidQueue.RemoveExtId(aQueues[i])
+            Continue
         Endif
+        Try UserQueue = New ShmList(VarMem, aQueues[i])
+        If Error Then                                           ' freed by an older shmmem: drop the entry
+            Try PidQueue.RemoveExtId(aQueues[i])
+            Continue
+        Endif
+        UserQueue.Add(SymName, 0, IIf(tag, tag, SymName & ":" & CStr(aPids[i])))
+        UserQueue = Null
+        aWake.Add(aPids[i])
+    Next
+    PidQueue.Unlock()
+    bLocked = False
+
+    For Each i In aWake                                         ' its change is on its queue, tell it through its pipe
+        NotifyPid(i)
+    Next
+    For Each pDead As Pointer In aDead
+        FreeDeadQueue(pDead)
     Next
 
-    If RemoveSet.count > 0 Then
-
-        For Each pid In RemoveSet
-            FreePidEntry(pid, pidqueue, TaskQueueRemoved)
-        Next
-    Endif
+Catch
+    If bLocked Then PidQueue.Unlock()
+    Error.Propagate()
 
 End
 
-Private Sub FreePidEntry(pid As Integer, pidqueue As ShmList, TaskQueues As Collection)
+'' Leave the pid list of every variable we wait for, each under its lock: our queue can be freed after this
+Private Sub Unregister()
 
-    Dim MyElement As ShmListEntry
-    Dim MyQueue As ShmList
-    Dim NextElement As Variant
+    Dim PidQueue As ShmList
 
-    Dim TaskQueue As Pointer
+    If NotifyQueue = Null Then Return
+    For Each pList As Pointer In $cPidQueues
+        Try PidQueue = New ShmList(VarMem, pList)
+        If Error Then Continue
+        PidQueue.Lock()
+        Try PidQueue.RemoveExtId(NotifyQueue.Address)
+        PidQueue.Unlock()
+        PidQueue = Null
+    Next
+    $cPidQueues.Clear()
 
-    myelement = pidqueue.Find(pid, True)                                                                   ' find the entry in the pid queue to delete, return the element
-    If MyElement = Null Then                                                                                             ' It may have been removed by another task in the mean time
-        Return
+End
+
+'' The queue of a dead process, found in a pid list whose lock we hold, so it is not freed yet. True when we are the
+'' first to find it: its tag changes from nq_<pid> to nq_dead under the queue's lock, and we free it
+Private Sub ClaimDead(pQueue As Pointer, iPid As Integer) As Boolean
+
+    Dim hQueue As ShmList
+    Dim bClaimed As Boolean
+
+    Try hQueue = New ShmList(VarMem, pQueue)
+    If Error Then Return False
+    hQueue.Lock()
+    If hQueue.Tag = "nq_" & CStr(iPid) Then
+        hQueue.Tag = DeadTag
+        bClaimed = True
     Endif
+    hQueue.Unlock()
+    Return bClaimed
 
-    TaskQueue = MyElement.Priority                                                                             ' get the actual queue held by the task
-    NextElement = PidQueue.RemoveByVirt(MyElement.Address)                     ' returns the value of the list which is the count
+End
 
-    If Not TaskQueues.exist(Str(TAskQueue)) Then
-        TaskQueues.Add(taskqueue, Str(taskQueue))
-        MyQueue = New ShmList(Varmem, TaskQueue)
-        MyQueue.Free(True)
-        MyQueue = Null
-    Endif
+'' Free the queue of a dead process we claimed: first take it out of every pid list, one list at a time under its
+'' lock. A writer that still finds it there holds that list's lock, and sees it is dead
+Private Sub FreeDeadQueue(pQueue As Pointer)
 
-    Return
+    Dim PidQueue, hQueue As ShmList
+
+    If SymMem = Null Then Return                                ' no symbol table to find the lists: leave it
+    For Each pList As Pointer In SymMem.NotifyLists()
+        Try PidQueue = New ShmList(VarMem, pList)
+        If Error Then Continue
+        PidQueue.Lock()
+        While PidQueue.FindExtId(pQueue) >= 0
+            Try PidQueue.RemoveExtId(pQueue)
+            If Error Then Break
+        Wend
+        PidQueue.Unlock()
+        PidQueue = Null
+    Next
+    Try hQueue = New ShmList(VarMem, pQueue)
+    If Error Then Return
+    hQueue.Free(True)
 
 End
