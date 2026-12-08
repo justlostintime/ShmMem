@@ -494,6 +494,9 @@ Each notification does as the names suggest. The App/Task receives an event with
 * A program that is busy and does not return to the event loop gets its waiting events when it next creates, writes or removes a variable.
 * No signals are used.
 * A pipe left by a process that ended without closing it is removed by the next process that opens its pipe.
+* The queue is in the list of waiting processes of every variable the process watches. Closing the segment (Shm.End, or freeing the ShmMem object) takes it out of each of those lists, then frees it.
+* A process that ended without closing the segment, or crashed, is found at the next write of a variable it watched: its queue is taken out of every list, then freed.
+* Before 2.4.2 the queue of an ended process could be freed while other variables still pointed at it: every write of those variables then raised "List/Queue - the list was freed". A segment that was closed and opened again in the same process also left a queue that grew without being read. Update to 2.4.2 or later.
 
 # Using the notifications
 

@@ -139,6 +139,10 @@ The event is raised when the program returns to the Gambas event loop, for examp
 .BR Wait .
 A busy program gets its events when it next creates, changes or removes a variable.
 No signals are used.
+Closing the segment takes the queue out of the list of every variable it waits on, then frees it.
+The queue of a process that ended without closing the segment is freed at the next write of a variable it waited on.
+Before 2.4.2 such a queue could be freed while still listed, and writes then failed with
+.IR "List/Queue - the list was freed" .
 .SS Waiting (deprecated, use the notifications)
 .TP
 .BI WaitFor( name ", [timeout]) As Boolean"
