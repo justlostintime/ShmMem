@@ -874,12 +874,12 @@ Lock=False
 LastCommit="Update version to 2.4.0, add forgotten files to commit\n\n* NEW : support multi named segments to be shared with other apps as needed called namespaces"
 
 [OpenFile]
-Count=14
+Count=15
 File[1]=".src/ShmMem/shmMem.class:14.507"
 File[2]=".src/ShmMem/ShmThread.class:4.40"
 File[3]=".src/ShmMem/ShmQueue.class:4.44"
 File[4]=".src/ShmMem/ShmList.class:0.439"
-Active=7
+Active=15
 File[5]=".src/ShmMem/ShmArray.class:1.89"
 File[6]=".src/ShmMem/ShmMemBlock.class:0.23"
 File[7]=".src/ShmMem/Shm.class:0.0"
@@ -890,6 +890,7 @@ File[11]=".src/Examples/vTestApps/Shared Memory Images/LoadAndSaveImage.module:0
 File[12]=".src/Examples/vTestApps/NameSpaces/NameSpaceExample.module:4.37"
 File[13]=".src/Examples/vTestApps/NameSpaces/NameSpaceWorker.class:5.25"
 File[14]=".src/ShmMem/ShmSymbolTable.class:3.349"
+File[15]="VERSION:5.0"
 
 [Package]
 Dir="~/Projects/Distribution/ShmMem/"
