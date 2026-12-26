@@ -1,3 +1,13 @@
+* Sat Dec 26 2026 brian <justlostintime@gmail.com> 2.4.3
+- Fixed locks left held: a program that failed while it held a segment's lock, then closed the segment, locked out
+  every other program for good. Every error gives its lock back now, and closing a segment always does
+- Fixed variables lost in the symbol table: a variable whose first slot was taken by another hash's list was stored
+  but never found again. Removing variables no longer leaves copies or broken lists
+- Fixed deadlocks between programs that use the same queue, or read a variable that holds a list, at the same time
+- A list or queue entry whose value was 0 can be given another value
+- Saving into the default directory (~/vars) makes that directory when it does not exist
+- The layout of the shared memory is unchanged. End the programs that use a segment before changing the library
+
 * Tue Dec 08 2026 brian <justlostintime@gmail.com> 2.4.2
 - Fixed notify queues: a process's queue was freed while other variables' pid lists still pointed at it, so
   every write of those variables raised "List/Queue - the list was freed"

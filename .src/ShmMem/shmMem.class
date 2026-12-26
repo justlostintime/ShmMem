@@ -679,6 +679,15 @@ Public Sub SetPath(filePath As String, Optional defaultBaseName As String = "", 
 
 End
 
+'' A file is about to be saved: make the default directory (~/vars) when it goes there and there is none yet, as for a
+'' new user. Another directory is not made: its name may be a typing error, saving says it does not exist
+Private Sub MakeDefaultDirectory(sFile As String)
+
+    If File.Dir(sFile) <> $sDefaultDirectory Or If IsDir($sDefaultDirectory) Then Return
+    Try Mkdir $sDefaultDirectory                                 ' when it can not be made, opening the file says why
+
+End
+
 '' Saves the symbols from the symbol table and it's value
 '' Each entry in the symbol table is written to an image file
 '' This does not save other values in the value storage memory
@@ -688,6 +697,7 @@ Public Sub SaveImage(Optional FileName As String = Application.name & ".image", 
     Dim outfileName As String = SetPath(FileName)
     Dim outfile As File
 
+    MakeDefaultDirectory(outfileName)
     Try outfile = Open outfilename For Write Create
     If Error Then
         Error.propagate()
@@ -724,6 +734,7 @@ Public Sub SaveVar(VarName As String, Optional filename As String = "")
     Dim outfileName As String = SetPath(FileName, VarName, "var")
     Dim outfile As File
 
+    MakeDefaultDirectory(outfileName)
     Try outfile = Open outfilename For Write Create
     If Error Then
         Error.propagate()
@@ -745,6 +756,7 @@ Public Sub SaveNativeVar(VarName As String, value As Variant, Optional filename 
     Dim outfileName As String = SetPath(FileName, VarName, "var")
     Dim outfile As File
 
+    MakeDefaultDirectory(outfileName)
     Try outfile = Open outfilename For Write Create
     If Error Then
         Error.propagate()
