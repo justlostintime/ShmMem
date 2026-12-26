@@ -276,6 +276,7 @@ Private Sub AddFree(VirtAddr As Pointer)
         If vptr.address = virtaddr Then
             '   Storage.Release()
             '  If $bDebug Then Print Application.id, "AddFree ShmManage.release " & VirtAddr
+            Storage.Release()                                     '' not kept locked by an error
             Error.Raise("Double release of memory block : " & Str(virtaddr))
         Endif
 

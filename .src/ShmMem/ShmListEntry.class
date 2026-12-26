@@ -148,9 +148,7 @@ Private Function Value_Read() As Variant
 
     If entry.value = Null Then Return Null
     If $bDebug Then Print Application.id, "Value_Read ListEntry VarMem.Lock "
-    VarMem.Lock()
-    Result = VarMem[entry.value]
-    VarMem.Unlock()
+    Result = VarMem.Fetch(entry.value)
     If $bDebug Then Print Application.id, "Value_Read ListEntry VarMem.UnLock "
     Return result
 
@@ -172,13 +170,11 @@ Private Sub Value_Write(Value As Variant)
     Endif
 
     If $bDebug Then Print Application.id, "Value_Write ListEntry VarMem.Lock "
-    VarMem.Lock()
-    If entry.value = 0 Then
+    If entry.value = 0 Then                                     ' set locks the values, and unlocks them when it fails
         NewVar = VarMem.set(Value)
         Entry.Value = NewVar
     Else
-        VarMem[entry.value] = value
-        VarMem.Unlock()
+        VarMem.set(Value, entry.value)
     Endif
     If $bDebug Then Print Application.id, "Value_Write ListEntry VarMem.UnLock "
 

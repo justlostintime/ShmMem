@@ -289,23 +289,27 @@ End
 Public Sub set(value As Variant, Optional VirtAddress As Pointer = 0) As Pointer
 
     Dim myvar As Pointer
+    Dim sError As String
 
     If VirtAddress > 0 Then
         If $bDebug Then Print Application.id, "set ShmVarStorage.exclusive " & value & ":" & VirtAddress
         Storage.Exclusive()
         MyVar = VirtAddress
-        _put(value, Myvar)
-        Storage.Release()
+        Try _put(value, Myvar)
+        If Error Then sError = Error.Text
+        Storage.Release()                     '' not kept locked by an error
         If $bDebug Then Print Application.id, "set ShmVarStorage.release " & value & ":" & VirtAddress
     Else
         If $bDebug Then Print Application.id, "set ShmVarStorage.exclusive " & value & ":" & VirtAddress
         MyVar = AllocSimpleVar()              '' allocate a simple variable structure
         Storage.Exclusive()
-        _put(value, Myvar)
-        Storage.Release()
+        Try _put(value, Myvar)
+        If Error Then sError = Error.Text
+        Storage.Release()                     '' not kept locked by an error
         If $bDebug Then Print Application.id, "set ShmVarStorage.release " & value & ":" & VirtAddress
     Endif
 
+    If sError Then Error.Raise(sError)
     Return myvar
 
 End
@@ -343,6 +347,47 @@ Public Sub _get(virtAddress As Pointer) As Variant
     Dim vptr As AllocHeader = varmem.AllocPtr(VirtAddress)
 
     Return _getType(VirtAddress, vptr.type)
+
+End
+
+'' The address of the list, array or value that the variable at VirtAddress refers to, Null when it holds plain data
+Public Sub _SharedAt(VirtAddress As Pointer) As Pointer
+
+    Dim vptr As DPointer = GetPointer(gb.Pointer, VirtAddress)
+
+    If vptr.type <> gb.Object Or If vptr.value = 0 Then Return Null
+    If Not UserClasses.Exist(CStr(varmem.AllocPtr(vptr.value).type)) Then Return Null
+    Return vptr.value
+
+End
+
+'' The object for an address _SharedAt gave. Not to be called with the values locked: a list takes its own lock as its
+'' object is made, and whoever works on that list holds that lock and waits for the values
+Public Sub _OpenShared(pShared As Pointer) As Variant
+
+    Return AsObject(varmem.AllocPtr(pShared).type, pShared)
+
+End
+
+'' Lock the values, read the variable at VirtAddress and unlock them, also when it fails. The order of the locks is
+'' always a list's or an array's, then the values', then the symbol table's
+Public Sub Fetch(VirtAddress As Pointer) As Variant
+
+    Dim value As Variant
+    Dim pShared As Pointer
+    Dim sError As String
+
+    Me.Lock()
+    Try pShared = _SharedAt(VirtAddress)
+    If Error Then sError = Error.Text
+    If Not sError And If pShared = Null Then
+        Try value = _get(VirtAddress)
+        If Error Then sError = Error.Text
+    Endif
+    Me.Unlock()
+    If sError Then Error.Raise(sError)
+    If pShared <> Null Then Return _OpenShared(pShared)
+    Return value
 
 End
 

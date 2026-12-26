@@ -397,10 +397,8 @@ Public Sub NewEntry(Optional Value As Variant = Null) As DList
         Print Application.id, "Create New Entry  ShmList Value =  ";; Str(Value)
     Endif
 
-    VarMem.Lock()
-    VirtAddress = VarMem.Alloc(SizeOf(dList) - SizeOf(AllocHeader))
+    VirtAddress = VarMem.Alloc(SizeOf(dList) - SizeOf(AllocHeader))       ' it locks the values itself
     RealAddress = VarMem.RealAddress(VirtAddress)
-    varmem.Unlock()
 
     entry = RealAddress
 
@@ -611,9 +609,7 @@ Public Sub _get(Index As Integer) As Variant
     Endif
 
     If ListHead.bDebug Then Print Application.id, "_get ShmList VarMem.Lock  index = " & Index & " Dptr = " & Str(dptr)
-    VarMem.Lock()
-    Result = VarMem[dPtr.value]
-    VarMem.Unlock()
+    Result = VarMem.Fetch(dPtr.value)
     If ListHead.bDebug Then Print Application.id, "_Get ShmList VarMem.UnLock " & Index
 
     Me.unlock()
@@ -646,9 +642,11 @@ Public Sub _put(Value As Variant, Index As Integer)
         Error.Raise("Out Of Bounds ")
     Endif
 
-    VarMem.lock()
-    VarMem[dPtr.value] = Value
-    VarMem.Unlock()
+    If dPtr.value = 0 Then                                      ' set locks the values, and unlocks them when it fails
+        dPtr.value = VarMem.set(Value)
+    Else
+        VarMem.set(Value, dPtr.value)
+    Endif
 
     Me.unlock()
     If ListHead.bDebug Then Print Application.id, "_put ShmList Success at " & Index & "Value = " & Str(value)

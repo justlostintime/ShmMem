@@ -71,10 +71,16 @@ Public Sub EnQueue(Value As Variant, Optional Priority As Integer = 0, TagValue 
         Return
     Endif
 
-    Super.VarMem.Lock()
-    SeekPriority(Priority)
-    Super.Insert(LastIndex, Value, Priority, TagValue)
-    Super.VarMem.Unlock()
+    Dim sError As String
+    Me.lock()                                                   ' the list first, then the values: as every list function does
+    Try SeekPriority(Priority)
+    If Error Then sError = Error.Text
+    If Not sError Then
+        Try Super.Insert(LastIndex, Value, Priority, TagValue)
+        If Error Then sError = Error.Text
+    Endif
+    Me.unlock()
+    If sError Then Error.Raise(sError)
 
 End
 
@@ -83,20 +89,20 @@ Public Sub DeQueue(Optional Priority As Integer = -1) As Variant
 
     Dim value As Variant
 
-    Super.VarMem.Lock()
-    If Priority = -1 Or If Super.listhead.UsePriority = False Then
-        Value = Me.remove(0)
-        Super.VarMem.Unlock()
-        Return value
-    Endif
+    If Priority = -1 Or If Super.listhead.UsePriority = False Then Return Me.remove(0)
+
+    Dim sError As String
+    Me.lock()                                                   ' the list first, then the values: as every list function does
 
     Dim Entry As Dlist = SeekPriority(Priority, True)
     If Not entry Then
         Value = Null
     Else
-        Value = Super.remove(LastIndex)
+        Try Value = Super.remove(LastIndex)
+        If Error Then sError = Error.Text
     Endif
-    Super.VarMem.Unlock()
+    Me.unlock()
+    If sError Then Error.Raise(sError)
     Return value
 
 End

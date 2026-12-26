@@ -219,6 +219,10 @@ Public Sub _free()
                 bLast = BlockInfo.InUseCounter <= 0
                 Try Release()
             Endif
+            If $iLockPid = Application.Id And If $iLockDepth > 0 Then       ' still held (an error left it so): once the memory is
+                $iLockDepth = 0                                             ' unmapped the kernel cannot hand it on, it would stay
+                ShmLock.Give(SemLock)                                       ' locked for every other process
+            Endif
             Try rClose(MemoryHandle)
             If bLast Then
                 'Debug "remove unlink named memory block"

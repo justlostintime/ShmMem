@@ -51,6 +51,8 @@ End Struct
 
 '' The value returned When there are no valid entries in table, not found, end of table, etc
 Static Private NoEntry As Pointer = CPointer(-1)        '' &hffffffffff
+'' Symbol.Type of a slot whose symbol was removed while others follow it in its list: not used, its links still count
+Private Const Removed As Integer = -99
 
 Public SymTblMem As ShmMemBlock                        '' The Memory block manager
 Public VarMem As ShmVarStorage                             '' the variable allocation and deletion manager
@@ -91,7 +93,7 @@ Property Signature As String Use $signature                        '' unique id 
 Public Sub Save(OutFile As File)
 
     If $bDebug Then Print Application.id, "Save SymTblmem.exclusive"
-    SymTblMem.Exclusive()                                                                        '' Lock the symbol table memory
+    LockAll()                                                                        '' Lock the symbol table memory
     Write #outFile, SymInfo.UsedCount As Long
     Write #outFile, SymInfo.LastUpdate As Float
     For i As Integer = 0 To SymInfo.count - 1                                        '' for each slot save to the file with the value
@@ -104,12 +106,12 @@ Public Sub Save(OutFile As File)
         '        Endif
     Next
 
-    SymTblMem.Release()                                                                 '' unlock the table access
+    UnlockAll()                                                                 '' unlock the table access
     If $bDebug Then Print Application.id, "Save SymTblmem.release"
 
 Catch
     Dim errormsg As String = "Save Error :" & Error.Text & "," & Error.where
-    SymTblMem.Release()
+    UnlockAll()
     If $bDebug Then Print Application.id, "Save SymTblmem.release"
     Error.Raise(errormsg)
 
@@ -327,24 +329,25 @@ End
 Public Sub Clear()
 
     If $bDebug Then Print Application.id, "Clear SymTblmem.exclusive"
-    SymTblMem.Exclusive()
+    LockAll()
 
     If $UseCache Then SymbolCache.Clear()
 
     For i As Integer = 0 To SymInfo.Count - 1
         If SymMem.Table[i].Used = True Then
-            VarMem.Free(SymMem.Table[i].Address)
-        Else
-            Continue
+            Try VarMem.Free(SymMem.Table[i].Address)
         Endif
         SymMem.Table[i].Used = False
+        SymMem.Table[i].Type = 0                                 ' in no list any more
+        SymMem.Table[i].next = -1
+        SymMem.Table[i].Previous = -1
     Next
 
     SymInfo.UsedCount = 0
     LastUpdated = Timer
     SymInfo.LastUpdate = LastUpdated
 
-    SymTblMem.Release()
+    UnlockAll()
     If $bDebug Then Print Application.id, "Clear SymTblmem.release"
 
 End
@@ -369,33 +372,31 @@ Private Sub Hash(Symbol As String) As Pointer
 
 End
 
-'' returns the table entry with this hash and symbol
-'' optionally returns the next empty slot after the hash match
-'' builds a chain if in a sublist
+'' Returns the slot of this symbol, NoEntry when it is not in the table.
+'' The symbols of one hash are a list that starts at the slot of the hash. The list's other slots are taken from the
+'' same table, so the first slot may hold a symbol of another hash, put there by its own list: the two lists are then
+'' one, and the search goes on through it whatever the hash of the first slot is. A removed slot in the list is passed
 Private Sub FindHash(HashValue As Pointer, SymName As String) As Pointer
 
     Dim index As Pointer = HashValue
-
-    If SymMem.Table[index].Used = False
-        Return NoEntry
-    Endif
+    Dim iSteps As Long
 
     SymName = Lower(SymName)
+    If SymName.Len > 127 Then SymName = Left(SymName, 127)      ' as Add stores it
 
-    If SymMem.Table[index].Hash = hashValue Then                                                        '' if the hash values match then check actual name in case of collision
-        While True
-            Dim NameLen As Integer = SymMem.Table[index].NameLength
-            If NameLen = SymName.len Then
-                Dim cmpresult As Integer = strncmp(SymMem.Table[index].Name.data, SymName, NameLen)
-                If cmpresult = 0 Then
-                    Return index
-                Endif
+    While iSteps < SymInfo.Count                                ' never round for ever in a damaged list
+        If SymMem.Table[index].Used Then
+            If SymMem.Table[index].NameLength = SymName.Len Then
+                If strncmp(SymMem.Table[index].Name.data, SymName, SymName.Len) = 0 Then Return index
             Endif
-            If SymMem.Table[index].Next = -1 Then Break
-            Inc SymInfo.TotalRetryCount
-            index = SymMem.Table[index].Next
-        Wend
-    Endif
+        Else If SymMem.Table[index].Type <> Removed Then
+            Return NoEntry                                      ' a free slot is in no list
+        Endif
+        If SymMem.Table[index].Next = -1 Then Return NoEntry
+        Inc SymInfo.TotalRetryCount
+        index = SymMem.Table[index].Next
+        Inc iSteps
+    Wend
 
     Return NoEntry
 
@@ -407,32 +408,102 @@ Private Sub FindEmpty(HashValue As Pointer) As Pointer       '' Returns the next
     Dim index As Pointer = HashValue
 
     While True
-        If SymMem.Table[index].Used = False Then Return index
+        If SymMem.Table[index].Used = False And If SymMem.Table[index].Type <> Removed Then Return index
         Inc index
+        If index >= SymInfo.Count Then index = 0
         If index = HashValue Then Break
-        If index = SymInfo.Count Then
-            index = 0
-            Continue
-        Endif
     Wend
 
     Return noEntry
 
 End
 
-'' insert the hashed symbol into a hash bucket
-Private Sub InsertHash(rootHash As Long, newElement As Long)
+'' The slot for a new symbol of this hash, linked into the hash's list but not marked used yet. NoEntry: the table is full.
+'' A removed slot of the list is used again, the one that had this name if there is one: who waits for the symbol
+'' (NotifyBlock) is kept with the slot
+Private Sub TakeSlot(HashValue As Long, SymName As String) As Pointer
 
-    Dim index As Long = rootHash
+    Dim index As Long = HashValue
+    Dim iFree As Pointer = NoEntry
+    Dim iSteps As Long
 
-    While SymMem.Table[index].next <> -1
+    If SymMem.Table[index].Used = False And If SymMem.Table[index].Type <> Removed Then
+        SymMem.Table[index].next = -1
+        SymMem.Table[index].Previous = -1
+        Return index
+    Endif
+
+    While iSteps < SymInfo.Count
+        If SymMem.Table[index].Used = False And If SymMem.Table[index].Type = Removed Then
+            If iFree = NoEntry Then iFree = index
+            If SymMem.Table[index].NameLength = SymName.Len And If strncmp(SymMem.Table[index].Name.data, SymName, SymName.Len) = 0 Then Return index
+        Endif
+        If SymMem.Table[index].next = -1 Then Break
         index = SymMem.Table[index].next
+        Inc iSteps
+    Wend
+    If iFree <> NoEntry Then Return iFree
+
+    Inc SymInfo.Collisions                                      ' Number of collisions when looking for a free entry
+    iFree = FindEmpty(HashValue)
+    If iFree = NoEntry Then Return NoEntry
+    SymMem.Table[iFree].next = -1
+    SymMem.Table[iFree].Previous = index
+    SymMem.Table[index].next = iFree
+    Return iFree
+
+End
+
+'' The symbol in this slot is gone. The slot stays in its list while others follow it, nothing is moved: a notify
+'' keeps the address of its slot. At the end of the list it is taken out, and the removed ones before it
+Private Sub DropSlot(index As Long)
+
+    Dim iBefore As Long
+
+    SymMem.Table[index].Used = False
+    SymMem.Table[index].Address = NoEntry
+    SymMem.Table[index].Type = Removed
+
+    While SymMem.Table[index].Used = False And SymMem.Table[index].Type = Removed And SymMem.Table[index].next = -1
+        iBefore = SymMem.Table[index].Previous
+        SymMem.Table[index].Type = 0
+        SymMem.Table[index].Previous = -1
+        If iBefore < 0 Or If iBefore >= SymInfo.Count Then Break
+        If SymMem.Table[iBefore].next <> index Then Break
+        SymMem.Table[iBefore].next = -1
+        index = iBefore
     Wend
 
-    SymMem.Table[index].next = newElement
-    SymMem.Table[NewElement].Previous = index
-    SymMem.Table[NewElement].next = -1
-    SymMem.Table[NewElement].Used = True
+End
+
+'' Every change of the table is made under both locks, first the values' then the table's: always in this order, also
+'' when the caller has locked the values itself. Who holds the values' lock can rely on a slot it has found
+Private Sub LockAll()
+
+    VarMem.Lock()
+    Try SymTblMem.Exclusive()
+    If Error Then
+        Dim sError As String = Error.Text
+        VarMem.Unlock()
+        Error.Raise(sError)
+    Endif
+
+End
+
+Private Sub UnlockAll()
+
+    SymTblMem.Release()
+    VarMem.Unlock()
+
+End
+
+'' The slot of a symbol by the cache or the table, NoEntry when there is none
+Private Sub Locate(SymName As String) As Pointer
+
+    If Not $UseCache Then Return GetSymbol(SymName)
+    UpdateCache()
+    If Not SymbolCache.Exist(SymName) Then Return NoEntry
+    Return SymbolCache[SymName]
 
 End
 
@@ -470,60 +541,58 @@ Public Sub Add(symName As String, value As Variant, Optional HashValue As Long =
         HashValue = Hash(symName)
     Endif
 
+    If symname.len > 127 Then symname = Left(symname, 127)
+
     If $bDebug Then Print Application.id, "Add SymTblmem.exclusive " & SymName
-    SymTblMem.Exclusive()
-    Dim k As Pointer = FindHash(HashValue, SymName)          '' check if the value exists
-    If k = noentry Then                                                                         '' either it exists but does not match or does not exist
-        If SymMem.Table[HashValue].Used Then
-            Inc SymInfo.Collisions                                                            '' Number of collisions when looking for a free entry
-            Dim i As Pointer = FindEmpty(HashValue)
-            If i <> noentry Then
-                InsertHash(HashValue, i)                                                   '' this sets the next, previous and used fields
-            Endif
-        Else
-            i = HashValue                                                                            '' new entry so mark with no prev or next
-            SymMem.Table[i].Used = True
-            SymMem.Table[i].next = -1
-            SymMem.Table[i].Previous = -1
-        Endif
+    LockAll()
+
+    Dim sError As String
+    Dim i As Pointer = FindHash(HashValue, SymName)
+    If i <> NoEntry Then                                         ' another process added it just now: it gets our value
+        Try VarMem[SymMem.Table[i].Address] = value
+        If Error Then sError = Error.Text
+        UnlockAll()
+        If sError Then Error.Raise(sError)
+        Return i
     Endif
 
+    Dim pValue As Pointer
+    Try pValue = VarMem.set(value)                               ' before a slot is taken: the memory may be full
+    If Error Then
+        sError = Error.Text
+        UnlockAll()
+        Error.Raise(sError)
+    Endif
+
+    i = TakeSlot(HashValue, SymName)
     If i = NoEntry Then
-        SymTblMem.Release()
+        Try VarMem.Free(pValue)
+        UnlockAll()
         Error.Raise("No More Room In Symbol Table : Used: " & SymInfo.UsedCount & ",Available:" & SymInfo.count & " for " & symname)
     Endif
 
     SymMem.Table[i].Hash = HashValue
 
-    If $bDebug Then Print Application.id, "Add SymTblmem.Empty hash found " & SymName
-
-    ' result = strncpy(SymMem.Table[i].Name.data, symname, 127)
-    If symname.len > 127 Then symname = Left(symname, 127)
     Dim sNewSym As Byte[] = Byte[].FromString(symname)
-
     For j As Integer = 0 To sNewSym.max
         SymMem.Table[i].Name[j] = sNewSym[j]
     Next
     SymMem.Table[i].Name[j] = 0
-
-    If $bDebug Then Print Application.id, "Add SymTblmem.Symbol name set  " & SymName
-
-    SymMem.Table[i].NameLength = IIf(symname.len > 127, 127, symName.len)
+    SymMem.Table[i].NameLength = symname.len
+    SymMem.Table[i].Address = pValue
+    SymMem.Table[i].Type = 0
+    SymMem.Table[i].Used = True                                  ' last: a search without a lock finds it whole
 
     SymInfo.LastUpdate = Timer
-
     LastUpdated = SymInfo.LastUpdate
-
     If $UseCache Then SymbolCache[symName] = i                            ' updated
-
-    SymMem.Table[i].Address = VarMem.set(value)
 
     Inc SymInfo.UsedCount
     If SymInfo.MaxCount < SymInfo.UsedCount Then
         SymInfo.MaxCount = SymInfo.UsedCount
     Endif
 
-    SymTblMem.Release()
+    UnlockAll()
 
     If SymInfo.NotifyOnNew > 0 Then
         Dim SymbolIndex As Integer = GetSymbol("#onnew")
@@ -545,34 +614,18 @@ Public Sub Remove(SymName As String)
 
     If NotifyVars <> Null Then NotifyVars.CheckNotify()          ' events waiting for us first, they read the values as they are now
 
-    If $UseCache Then
-        UpdateCache() ' updated
-        If Not SymbolCache.Exist(SymName) Then ' updated
-            Error.Raise("Unknown Symbol " & SymName)
-        Endif
-        index = SymbolCache[SymName] ' updated
-    Else
-        index = GetSymbol(SymName)
-        If index = NoEntry Then
-            Error.Raise("Unknown Symbol " & SymName)
-        Endif
-    Endif
-
     If $bDebug Then Print Application.id, "remove SymTblmem.exclusive " & SymName
-    SymTblMem.Exclusive()
+    LockAll()
+
+    index = GetSymbol(SymName)                                   ' looked for now that it is locked: another process may remove it too
+    If index = NoEntry Then
+        If $UseCache Then Try SymbolCache.Remove(SymName)
+        UnlockAll()
+        Error.Raise("Unknown Symbol " & SymName)
+    Endif
 
     freeData = SymMem.Table[index].Address                       ' the address of the data to be freed
-    SymMem.Table[index].Address = NoEntry                        ' mark address as unused
-    SymMem.Table[index].Used = False                                    ' mark entry as not used
-
-    If SymMem.Table[index].next <> -1 Then                           ' we have a chain
-        If SymMem.Table[index].previous = -1 Then                 ' we have the top of a chain with more links
-            TableMove(index, SymMem.Table[index].next)       ' Move the next  entry to this slot
-            SymMem.Table[index].previous = -1                           ' the moved value has no previous any more
-        Else
-            SymMem.Table[SymMem.Table[index].previous].next = SymMem.Table[index].next
-        Endif
-    Endif
+    DropSlot(index)
 
     If $UseCache Then SymbolCache.Remove(SymName) ' updated
 
@@ -581,7 +634,11 @@ Public Sub Remove(SymName As String)
 
     Dec SymInfo.UsedCount
 
-    SymTblMem.Release()
+    Dim sError As String
+    Try VarMem.Free(freeData)                                    ' still locked: nobody is reading it
+    If Error Then sError = Error.Text
+    UnlockAll()
+    If sError Then Error.Raise(sError)
 
     If SymInfo.NotifyOnDelete > 0 Then
         Dim SymbolIndex As Integer = GetSymbol("#onremove")
@@ -595,52 +652,32 @@ Public Sub Remove(SymName As String)
         Print Application.id, "remove SymTblmem.release"
     Endif
 
-    VarMem.Free(Freedata)
-
-End
-
-'' Move/copy  an entry from one location to another
-'' update the symbolCache if it is being used
-Private Sub TableMove(ToIndex As Long, FromIndex As Long)
-
-    Dim fromPtr As Pointer
-    Dim toPointer As Pointer
-    Dim ResultPtr As Pointer
-    Dim EntryLen As Integer = SizeOf(symbol)
-    Dim symName As String = SymMem.Table[FromIndex].Name.ToString()
-
-    fromptr = VarPtr(SymMem) + (EntryLen * FromIndex)
-    toPointer = VarPtr(SymMem) + (EntryLen * ToIndex)
-
-    resultptr = memPtr(toPointer, fromPtr, EntryLen)
-    If $UseCache Then SymbolCache[SymName] = ToIndex           ' update the cache if being used
-
 End
 
 Public Sub _get(SymName As String) As Variant
 
-    Dim index As Long
-
-    If $UseCache Then
-        UpdateCache() ' updated
-
-        If Not SymbolCache.exist(SymName) Then ' updated
-            Return $vDefault
-        Endif
-
-        index = SymbolCache[SymName]  'updated
-    Else
-        index = GetSymbol(Symname)
-        If index = NoEntry Then
-            Return $vDefault
-        Endif
-    Endif
+    Dim index As Pointer
+    Dim value As Variant
+    Dim pShared As Pointer
+    Dim sError As String
 
     If $bDebug Then Print Application.id, "_get ShmSymbolTable VarMem.Lock " & SymName
-    VarMem.Lock()
-    Dim value As Variant = VarMem[SymMem.Table[index].Address]
-    VarMem.Unlock()
+    VarMem.Lock()                                                ' before it is looked for: it can not be removed then
+    index = Locate(SymName)
+    If index = NoEntry Then
+        VarMem.Unlock()
+        Return $vDefault
+    Endif
+    Try pShared = VarMem._SharedAt(SymMem.Table[index].Address)
+    If Error Then sError = Error.Text
+    If Not sError And If pShared = Null Then
+        Try value = VarMem[SymMem.Table[index].Address]
+        If Error Then sError = Error.Text
+    Endif
+    VarMem.Unlock()                                              ' not kept locked by an error
     If $bDebug Then Print Application.id, "_get ShmSymbolTable Varmem.UnLock " & SymName
+    If sError Then Error.Raise(sError)
+    If pShared <> Null Then Return VarMem._OpenShared(pShared)   ' a list takes its own lock: never with the values locked
     Return value
 
 End
@@ -653,45 +690,20 @@ Public Sub _put(value As Variant, SymName As String)
 
     If NotifyVars <> Null Then NotifyVars.CheckNotify()          ' events waiting for us first, they read the values as they are now
 
-    If $UseCache Then
-        UpdateCache() ' updated
-
-        If Not SymbolCache.Exist(SymName) Then 'updated
-            Add(SymName, Value)
-            ' If SymInfo.NotifyOnNew > 0 Then
-            '     SymbolIndex = SymbolCache["#onnew"]
-            '     Sym = SymMem.Table[SymbolIndex]
-            '     If Sym.NotifyBlock <> 0 Then
-            '         NotifyVars.SignalEach(Sym, SymName)
-            '     Endif
-            ' Endif
-            Return
-        Else
-            SymbolIndex = SymbolCache[SymName]                               ' updated
-        Endif
-
-    Else
-        index = GetSymbol(SymName)
-        If index = NoEntry Then
-            Add(SymName, Value, lasthash)                 ' Opt the hash saves the last has it created, optimization
-            ' If SymInfo.NotifyOnNew > 0 Then
-            '     index = GetSymbol("#onnew")               ' we need to do this again as the original  hash may only be a bucket
-            '     Sym = SymMem.Table[Index]
-            '     If Sym.NotifyBlock <> 0 Then
-            '         NotifyVars.SignalEach(Sym, SymName)
-            '     Endif
-            ' Endif
-            Return
-        Else
-            SymbolIndex = index
-        Endif
-    Endif
-
     VarMem.CheckSegment(value)                                   ' refused before the value is locked
-    Sym = SymMem.Table[SymbolIndex]
-    VarMem.Lock()
-    VarMem[Sym.Address] = value
-    VarMem.Unlock()
+    VarMem.Lock()                                                ' before it is looked for: it can not be removed then
+    index = Locate(SymName)
+    If index = NoEntry Then
+        VarMem.Unlock()
+        Add(SymName, value)
+        Return
+    Endif
+    Sym = SymMem.Table[index]
+    Dim sError As String
+    Try VarMem[Sym.Address] = value
+    If Error Then sError = Error.Text
+    VarMem.Unlock()                                              ' not kept locked by an error
+    If sError Then Error.Raise(sError)
 
     If Sym.NotifyBlock <> 0 Then
         NotifyVars.SignalEach(Sym)

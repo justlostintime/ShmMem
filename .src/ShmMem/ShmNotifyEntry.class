@@ -126,13 +126,12 @@ Public Sub Dispatch(Failed As Boolean, Optional NameOverride As String = "")
         ReportedVar = varname
     Endif
 
-    VarMemory.Lock()
     If onnew Then
         value = SymTable[ReportedVar]
     Else
-        value = VarMemory[NotifyVar.Address]
+        If NotifyVar.Address = -1 Then Return          '' removed meanwhile, there is no value to report
+        value = VarMemory.Fetch(NotifyVar.Address)
     Endif
-    VarMemory.Unlock()
 
     Dim ParmList As Variant[] = [Prefix & ReportedVar, value, Failed]
 
