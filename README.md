@@ -22,9 +22,10 @@ Run the demo by
 5) run ./demo_user1, 2 and 3
 6) enter variable change to user1 screen, see all terminals change
 
-download installable pacjage from as an example
+Download an installable package, for example for Ubuntu 24.04 (all of them are in the [PPA repository](https://github.com/justlostintime/ppa)):
 
-curl -LJO "https://raw.githubusercontent.com/justlostintime/ppa/main/ubuntu/westwood-shmmem_2.1.17-7_all.deb"
+    curl -LO https://github.com/justlostintime/ShmMem/releases/download/v2.4.3/westwood-shmmem_2.4.3-0ubuntu2_all.deb
+    sudo apt install ./westwood-shmmem_2.4.3-0ubuntu2_all.deb
 
 ## License
 
