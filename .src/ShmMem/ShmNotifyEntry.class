@@ -94,9 +94,7 @@ End
 '' the timer management
 Public Sub VarTimeOut_Timer()
 
-    Dim Result As Boolean
-
-    result = Raise VarTimedOut(NotifyVar)
+    Raise VarTimedOut(NotifyVar)
     VarClock.Stop()
 
 End
