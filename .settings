@@ -859,6 +859,7 @@ Geometry=[2126,578,252,88]
 DoNotIncrementVersion=False
 NoTestModule=False
 Path="/home/brian/bin/shmmem.gambas"
+NoPublicDirectory=False
 
 [FCommit]
 LastCommit="Remove debug flag\n* OPT: Turn off the debug flag"

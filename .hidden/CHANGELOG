@@ -1,3 +1,6 @@
+* Tue Dec 29 2026 brian <justlostintime@gmail.com> 2.4.3
+- Updates to support mint 27
+
 * Sat Dec 26 2026 brian <justlostintime@gmail.com> 2.4.3
 - Fixed locks left held: a program that failed while it held a segment's lock, then closed the segment, locked out
   every other program for good. Every error gives its lock back now, and closing a segment always does
