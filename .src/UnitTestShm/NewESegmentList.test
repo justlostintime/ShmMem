@@ -250,3 +250,37 @@ Public Sub fAddressesByName()
     a.Close()
 
 End
+
+Public Sub gAddressRange()
+
+    Dim a As ShmMem
+    Dim iEnd, iBase As Long
+    Dim p As Pointer
+
+    Clean()
+    a = New ShmMem(100000, "shmtla", 50)
+    a["in"] = 5
+    iEnd = a.VarStore.Length
+    iBase = a.VarStore.DataAddress
+
+    p = a.RealAddress(a.Vars.Entry("in").Address)
+    Assert.Equals(CLong(p), iBase + a.Vars.Entry("in").Address, "a block's address")
+    Assert.Equals(CLong(a.RealAddress(iEnd - 1)), iBase + iEnd - 1, "the last byte")
+    Assert.Equals(CLong(a.RealAddress(CPointer(48))), iBase + 48, "a Pointer")
+    Assert.Equals(CLong(a.RealAddress(CInt(48))), iBase + 48, "an Integer")
+    Assert.Equals(CLong(a.RealDataAddress(iEnd - 33)), iBase + iEnd - 1, "the last byte as data")
+
+    Try p = a.RealAddress(iEnd)
+    Assert.Error("RealAddress past the end")
+    Try p = a.RealAddress(-1)
+    Assert.Error("RealAddress below 0")
+    Try p = a.RealAddress(a.RealAddress(48))
+    Assert.Error("RealAddress of a real address")
+    Assert.Ok(InStr(Error.Text, "shmtla"), "the error names the memory")
+    Try p = a.RealDataAddress(iEnd - 32)
+    Assert.Error("RealDataAddress whose data is past the end")
+    Try p = a.RealDataAddress(-1)
+    Assert.Error("RealDataAddress below 0")
+    a.Close()
+
+End

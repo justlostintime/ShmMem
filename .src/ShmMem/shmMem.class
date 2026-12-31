@@ -1179,6 +1179,16 @@ Private Function Key_Read() As String
     Return $sKey
 
 End
+'' An error when a virtual address, or the byte Offset after it, is not inside this memory: a real address given by
+'' mistake, or that of another segment. Only for the calls below: the library itself does not check at every read
+Private Sub CheckRange(VirtAddress As Long, Offset As Long)
+
+    If VirtAddress < 0 Or If VirtAddress + Offset >= VarStore.Length Then
+        Error.Raise("The virtual address " & CStr(VirtAddress) & " is not inside the memory " & $Name & ", it has " & CStr(VarStore.Length) & " bytes")
+    Endif
+
+End
+
 '' Returns the actual Physical address after translating the Virtual pointer
 '' returns the pointer to the actual data portion of the variable
 
@@ -1195,7 +1205,8 @@ Public Sub RealDataAddress(VirtAddress As Variant) As Pointer
             result = vars.VarPtr(ns[1])
 
         Case gb.pointer, gb.long, gb.integer
-            Result = MyVarMem.RealDataAddress(VirtAddress)
+            CheckRange(VirtAddress, SizeOf(gb.Long) + SizeOf(gb.Pointer) * 3)      ' the data follows the header: its length,
+            Result = MyVarMem.RealDataAddress(VirtAddress)                        ' address, type (padded to 8) and next
 
         Default
             error.Raise(("Invalid Real Address translation request"))
@@ -1220,6 +1231,7 @@ Public Sub RealAddress(VirtAddress As Variant) As Pointer
             result = MyVarMem.RealAddress(iBlock)
 
         Case gb.pointer, gb.long, gb.integer
+            CheckRange(VirtAddress, 0)
             Result = MyVarMem.RealAddress(VirtAddress)
 
         Default
