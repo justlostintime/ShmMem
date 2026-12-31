@@ -24,8 +24,8 @@ Run the demo by
 
 Download an installable package, for example for Ubuntu 24.04 (all of them are in the [PPA repository](https://github.com/justlostintime/ppa)):
 
-    curl -LO https://github.com/justlostintime/ShmMem/releases/download/v2.4.3/westwood-shmmem_2.4.3-0ubuntu3_all.deb
-    sudo apt install ./westwood-shmmem_2.4.3-0ubuntu3_all.deb
+    curl -LO https://github.com/justlostintime/ShmMem/releases/download/v2.4.4/westwood-shmmem_2.4.4-0ubuntu1_all.deb
+    sudo apt install ./westwood-shmmem_2.4.4-0ubuntu1_all.deb
 
 ## License
 
