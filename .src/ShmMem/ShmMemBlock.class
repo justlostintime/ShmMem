@@ -67,6 +67,7 @@ Public DataAddress As Pointer                                           '' The a
 Public DataLength As Long                                                   '' Length of user accessible area
 Public LockTimeout As Float = 0                                         '' The length of time before reporting race condition
 
+Public Unlinked As Boolean = False                                    '' ForceDelete removed its file: _free must not, the name may be in use again
 Public BlockInfo As MemBlockHeader                               '' The information stored in the header of the memory
 
 Private NewMemoryBlock As Boolean = True                '' Used to indicate if we are accessing an already created named block
@@ -224,7 +225,7 @@ Public Sub _free()
                 ShmLock.Give(SemLock)                                       ' locked for every other process
             Endif
             Try rClose(MemoryHandle)
-            If bLast Then
+            If bLast And Not Unlinked Then
                 'Debug "remove unlink named memory block"
                 Try shm_unlink(Name)                                ' the mutex is not destroyed: another process may still map it
             Endif

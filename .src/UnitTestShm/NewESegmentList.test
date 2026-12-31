@@ -1,0 +1,185 @@
+' Gambas test file
+
+' The list of open segments (ShmMem.Objects) and its "default" and "Override", ForceDelete of an open one, and the dumps
+
+Private $sDir As String = Temp$("shmtlist")
+
+Private Sub Clean()
+
+    For Each sName As String In ["shmtla", "shmtlb", "shmtlc", "shmtld"]
+        ShmMem.ForceDelete(sName)
+    Next
+
+End
+
+'' "default" is one of the open segments, or missing when none is
+Private Sub CheckDefault(sWhen As String)
+
+    Dim vDefault As Variant = ShmMem.Objects["default"]
+
+    If ShmMem.Objects.Count = 0 Then Return
+    Assert.Equals(TypeOf(vDefault), gb.Object, "default is a segment " & sWhen)
+
+End
+
+Public Sub aSameNameTwice()
+
+    Dim a, a2, b As ShmMem
+
+    Clean()
+    a = New ShmMem(100000, "shmtla", 50)
+    b = New ShmMem(100000, "shmtlb", 50)
+    a["x"] = 1
+    a2 = New ShmMem(100000, "shmtla", 50)
+    CheckDefault("after opening the default one again")
+    Assert.Equals(a2["x"], 1, "the same memory")
+    Assert.Ok(ShmMem.GetMemSegment(b.Signature) = b, "found by its signature")
+
+    a.Close()
+    CheckDefault("after closing the older one")
+    a2["y"] = ["one", "two"]
+    Assert.Equals(a2["y"][1], "two", "the newer one still works")
+    a2.Close()
+    CheckDefault("after closing the newer one")
+    Assert.NotOk(b.Exist("x") Or b.Exist("y"), "the third is untouched")
+    b.Close()
+    Assert.NotOk(Exist("/dev/shm/shmtla_Data"), "the last one out removed it")
+
+End
+
+Public Sub bForceDeleteAnOpenOne()
+
+    Dim c, d, n As ShmMem
+
+    Clean()
+    c = New ShmMem(100000, "shmtlc", 50)
+    d = New ShmMem(100000, "shmtld", 50)
+    c["old"] = "from before"
+
+    ShmMem.ForceDelete("shmtlc")
+    Assert.NotOk(ShmMem.Objects.Exist("shmtlc:" & Application.Version), "taken off the list")
+    CheckDefault("after ForceDelete of the default one")
+
+    n = d.NewNameSpace(100000, "shmtlc", 50)
+    Assert.Ok(Exist("/dev/shm/shmtlc_Data"), "a new one was made")
+    Assert.NotOk(n.Exist("old"), "without the variables of the deleted one")
+    d["shmtlc?new"] = 5
+
+    c.Close()
+    Assert.Ok(Exist("/dev/shm/shmtlc_Data"), "closing the deleted one leaves the new one")
+    Assert.Ok(Exist("/dev/shm/shmtlc_Symbols"), "and its symbols")
+    Assert.Equals(d["shmtlc?new"], 5, "which still works")
+    d.Close()
+    Assert.NotOk(Exist("/dev/shm/shmtlc_Data"), "the new one is removed by its last user")
+
+End
+
+Public Sub cBrokenVariableFile()
+
+    Dim a, b As ShmMem
+    Dim sData, sSkip As String
+    Dim vValue As Variant
+    Dim hFile As File
+    Dim iBlocks As Long
+
+    Clean()
+    a = New ShmMem(200000, "shmtla", 50)
+    b = New ShmMem(200000, "shmtlb", 50)
+    b["good"] = ["one", "two", "three"]
+    b.SaveVar("good", $sDir & ".good")
+    sData = File.Load($sDir & ".good")
+    File.Save($sDir & ".cut", Left(sData, -9))
+
+    Try a.LoadVar($sDir & ".cut", "broken")
+    Assert.Error("a file cut short raises an error")
+    Assert.NotOk(a.Exist("broken"), "no variable is made of it")
+    Assert.NotOk(ShmMem.Objects.Exist("Override"), "Override does not stay")
+
+    iBlocks = a.VarMnge.Count
+    hFile = Open $sDir & ".good" For Read
+    sSkip = Read #hFile As String
+    vValue = Read #hFile As Variant
+    Close #hFile
+    Assert.Equals(sSkip, "good", "the name in the file")
+    Assert.Equals(a.VarMnge.Count, iBlocks, "a value of the other segment is not read into this one")
+    vValue = Null
+
+    a.LoadVar($sDir & ".good", "whole")
+    Assert.Equals(a["whole"][2], "three", "a good file loads")
+    b.Close()
+    a.Close()
+
+End
+
+Public Sub dDumps()
+
+    Dim a As ShmMem
+    Dim sByVar As String = $sDir & ".var"
+    Dim sByAddress As String = $sDir & ".address"
+
+    Clean()
+    a = New ShmMem(100000, "shmtla", 50)
+    a["text"] = "shmt dumped"
+    a.NewNameSpace(100000, "shmtlb", 50)
+    a["shmtlb?text"] = "shmt inside"
+
+    a["number"] = 5
+    a.DumpVar("text", 96, sByVar)
+    Assert.Equals(Len(File.Load(sByVar)), 96, "as long as asked")
+    Assert.Ok(InStr(File.Load(sByVar), "shmt dumped"), "the variable's value is in it")
+    a.DumpVar("shmtlb?text", 96, sByVar)
+    Assert.Ok(InStr(File.Load(sByVar), "shmt inside"), "that of a variable of a namespace")
+
+    a.Dump(a.VarStore.DataAddress, 48, sByAddress)
+    Assert.Equals(Len(File.Load(sByAddress)), 48, "Dump of an address by the object")
+    ShmMem.Dump(a.VarStore.DataAddress, 48, sByVar)
+    Assert.Equals(File.Load(sByVar), File.Load(sByAddress), "and the same by the class")
+
+    Try a.Dump("text", 48, $sDir & ".none")
+    Assert.Error("Dump with a name raises an error")
+    Assert.NotOk(Exist($sDir & ".none"), "and makes no file")
+    Try a.DumpVar("nothere", 48, $sDir & ".none")
+    Assert.Error("DumpVar of an unknown variable raises an error")
+    a.Close()
+
+End
+
+Public Sub eMemoryUse()
+
+    Dim a, other As ShmMem
+    Dim hBlock As Variant
+    Dim iStart, iUsed, iSum As Long
+    Dim i As Integer
+
+    Clean()
+    a = New ShmMem(400000, "shmtla", 100)
+    iStart = a.UsedMem
+    Assert.Equals(a.UsedMem + a.FreeMem, a.SizeMem, "used and free make all of it")
+    Assert.Ok(a.SizeMem > 399000 And a.SizeMem <= 400000, "about as large as it was asked for")
+
+    a["big"] = String$(50000, "x")
+    Assert.Ok(a.UsedMem >= iStart + 50000 And a.UsedMem < iStart + 60000, "a variable takes its length")
+    For i = 1 To 20
+        a["n" & i] = String$(100 * i, "y")
+    Next
+    For i = 1 To 20 Step 2
+        a.Remove("n" & i)                                         ' several free blocks
+    Next
+    iUsed = a.UsedMem
+    For Each hBlock In a.VarMnge
+        If hBlock.Type <> -1 Then iSum += hBlock.Length
+    Next
+    Assert.Equals(iUsed, iSum, "the same as the lengths of the used blocks")
+    Assert.Equals(a.UsedMem + a.FreeMem, a.SizeMem, "used and free still make all of it")
+
+    a.NewNameSpace(200000, "shmtlb", 50)
+    other = a.NameSpace("shmtlb")
+    Assert.Ok(other.SizeMem > 199000 And other.SizeMem <= 200000, "a namespace has its own")
+    Assert.Equals(a.UsedMem, iUsed, "and takes nothing of its parent's")
+
+    a.Remove("big")
+    Assert.Ok(a.UsedMem <= iUsed - 50000, "free again when it is removed")
+    a.Close()
+    Assert.Equals(a.SizeMem + a.UsedMem + a.FreeMem, 0, "0 when it is closed")
+
+End

@@ -213,6 +213,11 @@ Public Sub ReadVar(infile As File, ReqSymname As String, Optional merge As Boole
     If merge And If Me.Exist(SymName) Then Return                                       '' do not overwrite already used variables
     _put(value, symname)
 
+Catch
+    ' "Override" sends every value that is read to this segment, left behind it did so for those of the others too
+    If shmMem.objects.Exist("Override") Then shmMem.objects.Remove("Override")
+    Error.Propagate()
+
 End
 
 '' return the length of a symbol table entry

@@ -48,6 +48,8 @@ Private LastChanged As Float = 0                                  '' the last ti
 Property Read Count As Long                                        '' Number of blocks free/allocated being managed
 Property Read Length As Long                                      '' Number of blocks free/allocated being managed
 Property Read MAX As Long                                          '' Highest valid index
+Property Read FreeMem As Long                                      '' Bytes in the free blocks now
+Property Read SizeMem As Long                                       '' Bytes for blocks in all, free and used
 Private $lKey As String
 Property Read Key As String                                         '' The index of the current item in for each loop
 Property Debug As Boolean Use $bDebug               '' Turn on or off debugging messages
@@ -615,6 +617,34 @@ End
 Private Function MAX_Read() As Long
 
     Return ManagedInfo.BlockCount - 1
+
+End
+
+'' Bytes in the free blocks. The list must not change while it is walked, so the memory is locked meanwhile
+Private Function FreeMem_Read() As Long
+
+    Dim iFree As Long = 0
+    Dim vptr As AllocHeader
+
+    Storage.Exclusive()
+    vptr = AllocPtr(ManagedInfo.FreeList)
+    While vptr
+        iFree += vptr.Length
+        vptr = AllocPtr(vptr.Next)
+    Wend
+    Storage.Release()
+    Return iFree
+
+Catch
+    Storage.Release()
+    Error.Propagate()
+
+End
+
+'' Bytes for blocks in all: without the header they are managed by
+Private Function SizeMem_Read() As Long
+
+    Return ManagedInfo.Length - CLong(ManagedInfo.StartOfMem)
 
 End
 
