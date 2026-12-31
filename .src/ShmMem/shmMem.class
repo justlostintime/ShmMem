@@ -1204,7 +1204,7 @@ Public Sub RealDataAddress(VirtAddress As Variant) As Pointer
     Return result
 
 End
-'' Returns the actual Physical address after translating the Virtual pointer
+'' Returns the actual Physical address after translating the Virtual pointer, for a variable's name that of its block
 
 Public Sub RealAddress(VirtAddress As Variant) As Pointer
 
@@ -1214,8 +1214,10 @@ Public Sub RealAddress(VirtAddress As Variant) As Pointer
         Case gb.string                 ' then it must be a variable name
             Dim ns As Variant[] = GetNameSpace(VirtAddress)
             If ns[0] <> Me Then Return ns[0].RealAddress(ns[1])  ' translated with the memory of its own segment
-            virtAddress = Me.VarPtr(ns[1])
-            result = MyVarMem.RealAddress(VirtAddress)
+            If Not Me.Exist(ns[1]) Then Error.Raise("Unknown Symbol " & ns[1])
+            Dim iBlock As Long = Vars.Entry(ns[1]).Address       ' its block's virtual address. VarPtr is a real one already
+            If iBlock = 0 Then Error.Raise("The variable " & ns[1] & " has no value yet")
+            result = MyVarMem.RealAddress(iBlock)
 
         Case gb.pointer, gb.long, gb.integer
             Result = MyVarMem.RealAddress(VirtAddress)
@@ -1266,17 +1268,7 @@ End
 '' Write the first IntLength bytes of the variable SymName to a file, its block header first. SymName may be a path "a?x"
 Public Sub DumpVar(SymName As String, IntLength As Integer, Optional Filename As String = User.home & "/Desktop/dumpfile.ghex")
 
-    Dim ns As Variant[] = GetNameSpace(SymName)
-    Dim iAddress As Long
-
-    If ns[0] <> Me Then
-        ns[0].DumpVar(ns[1], IntLength, Filename)
-        Return
-    Endif
-    If Not Me.Exist(SymName) Then Error.Raise("ShmMem.DumpVar: there is no variable " & SymName)
-    iAddress = Vars.Entry(SymName).Address                               ' RealAddress(name) is not that of the block
-    If iAddress = 0 Then Error.Raise("ShmMem.DumpVar: the variable " & SymName & " has no value yet")
-    Dump(MyVarMem.RealAddress(iAddress), IntLength, Filename)
+    Dump(RealAddress(SymName), IntLength, Filename)
 
 End
 

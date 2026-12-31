@@ -183,3 +183,70 @@ Public Sub eMemoryUse()
     Assert.Equals(a.SizeMem + a.UsedMem + a.FreeMem, 0, "0 when it is closed")
 
 End
+
+Public Sub fAddressesByName()
+
+    Dim a As ShmMem
+    Dim p As Pointer
+    Dim dNow As Date = Now
+    Dim hArray As Variant
+
+    Clean()
+    a = New ShmMem(400000, "shmtla", 100)
+    a["bo"] = True
+    a["by"] = CByte(200)
+    a["sh"] = CShort(-300)
+    a["in"] = 1234567
+    a["lo"] = 12345678901
+    a["si"] = CSingle(2.5)
+    a["fl"] = 1.5
+    a["da"] = dNow
+    a["st"] = "shmt text"
+    a["ar"] = [1.5, 2.5, 3.5]
+    a.NewNameSpace(100000, "shmtlb", 50)
+    a["shmtlb?fl"] = 7.25
+
+    ' the block: its header has its length and its own virtual address
+    For Each sName As String In ["bo", "by", "sh", "in", "lo", "si", "fl", "da", "st", "ar"]
+        p = a.RealAddress(sName)
+        Assert.Equals(CLong(Pointer@(p + 8)), CLong(p) - CLong(a.VarStore.DataAddress), "RealAddress of the block of " & sName)
+        Assert.Equals(CLong(a.VarPtr(sName)), CLong(a.RealDataAddress(sName)), "VarPtr and RealDataAddress the same for " & sName)
+    Next
+    p = a.RealAddress("shmtlb?fl")
+    Assert.Equals(CLong(Pointer@(p + 8)), CLong(p) - CLong(a.NameSpace("shmtlb").VarStore.DataAddress), "RealAddress in a namespace")
+
+    ' the value itself
+    Assert.Ok(Boolean@(a.RealDataAddress("bo")), "Boolean")
+    Assert.Equals(CInt(Byte@(a.RealDataAddress("by"))), 200, "Byte")
+    Assert.Equals(CInt(Short@(a.RealDataAddress("sh"))), -300, "Short")
+    Assert.Equals(Integer@(a.RealDataAddress("in")), 1234567, "Integer")
+    Assert.Equals(Long@(a.RealDataAddress("lo")), 12345678901, "Long")
+    Assert.Equals(CFloat(Single@(a.RealDataAddress("si"))), 2.5, "Single")
+    Assert.Equals(Float@(a.RealDataAddress("fl")), 1.5, "Float")
+    Assert.Equals(Date@(a.RealDataAddress("da")), dNow, "Date")
+    Assert.Equals(String@(a.RealDataAddress("st")), "shmt text", "String")
+    Assert.Equals(Float@(a.RealDataAddress("shmtlb?fl")), 7.25, "Float in a namespace")
+    a["sa"] = New ShmArray(a, [5])                                ' ("ar" is a stored copy of a Gambas array, this one lives there)
+    hArray = a["sa"]
+    hArray[0] = 1.5
+    hArray[1] = 2.5
+    Assert.Equals(CLong(a.RealDataAddress("sa")), CLong(a.RealAddress(hArray.Address)), "a ShmArray's first element")
+    p = a.RealAddress("sa")
+    Assert.Equals(CLong(Pointer@(p + 8)), CLong(p) - CLong(a.VarStore.DataAddress), "RealAddress of a ShmArray")
+
+    a["em"] = ""
+    p = a.RealDataAddress("em")
+    If p <> 0 Then
+        Assert.Equals(CInt(Byte@(p)), 0, "an empty string is only its end")
+    Else
+        Assert.Ok(True, "an empty string has no data")
+    Endif
+
+    Try p = a.RealAddress("nothere")
+    Assert.Error("RealAddress of an unknown variable raises an error")
+    Try p = a.RealDataAddress("nothere")
+    Assert.Error("RealDataAddress of an unknown variable raises an error")
+    hArray = Null
+    a.Close()
+
+End

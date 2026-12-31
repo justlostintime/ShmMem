@@ -706,11 +706,22 @@ Public Sub Atptr(svptr As Variant) As Pointer
 
     Select Case svptr.type
         Case gb.String, gb.object
+            If svptr.value = 0 Then Return Null                       ' an empty string has no data
+            If varmem.AllocPtr(svptr.value).Type = ShmArray.cShmArray Then    ' the variable is a ShmArray: its first element
+                Dim hArray As dArray = RealAddress(svptr.value)
+                Return RealDataAddress(hArray.DataAddress)
+            Endif
             tmpptr = GetPointer(StrData, svptr.value)
             vptr = RealAddress(tmpptr.address + SizeOf(dStrObjInfo))
 
         Case -1
             vptr = svptr.length
+
+        Case gb.Long, gb.Float, gb.Pointer                            ' aligned to 8 bytes: not right behind the type
+            vptr = RealAddress(svptr.address + SizeOf(DPointer) - SizeOf(gb.Pointer))
+
+        Case gb.Date
+            vptr = RealAddress(svptr.address + SizeOf(DDate) - SizeOf(gb.Date))
 
         Case Else
             Dim hdrsize As Integer = SizeOf(gb.long) + SizeOf(gb.pointer) + SizeOf(gb.integer)
