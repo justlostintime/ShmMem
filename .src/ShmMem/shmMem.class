@@ -42,6 +42,14 @@ Public SymStoreName As String                                                   
 Static Public PID As Integer = 0                                                  '' The pid of the application using this class
 Private Local_PID As Integer = 0                                                  '' pid of the app/task class instantiating this as object
 
+'' The header of every block, the same in each class that uses it
+Public Struct AllocHeader
+    Length As Long                            '' Length including header
+    Address As Pointer                        '' The virtual address of this block, speed pointer conversion
+    Type As Integer                           '' Type of memory
+    {Next} As Pointer                         '' null if no more in list
+End Struct
+
 Property Read Version As String Use $Version = Application.Version                 '' get the library version
 Property Read Count As Integer                                                     '' number of symbols
 Property Read FreeMem As Long                                                      '' Bytes of variable memory still free, 0 when it is closed
@@ -1205,8 +1213,8 @@ Public Sub RealDataAddress(VirtAddress As Variant) As Pointer
             result = vars.VarPtr(ns[1])
 
         Case gb.pointer, gb.long, gb.integer
-            CheckRange(VirtAddress, SizeOf(gb.Long) + SizeOf(gb.Pointer) * 3)      ' the data follows the header: its length,
-            Result = MyVarMem.RealDataAddress(VirtAddress)                        ' address, type (padded to 8) and next
+            CheckRange(VirtAddress, SizeOf(AllocHeader))                          ' the data follows the header
+            Result = MyVarMem.RealDataAddress(VirtAddress)
 
         Default
             error.Raise(("Invalid Real Address translation request"))

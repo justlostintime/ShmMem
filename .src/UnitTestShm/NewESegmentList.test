@@ -201,13 +201,14 @@ Public Sub fAddressesByName()
     a["si"] = CSingle(2.5)
     a["fl"] = 1.5
     a["da"] = dNow
+    a["po"] = CPointer(123456789012)
     a["st"] = "shmt text"
     a["ar"] = [1.5, 2.5, 3.5]
     a.NewNameSpace(100000, "shmtlb", 50)
     a["shmtlb?fl"] = 7.25
 
     ' the block: its header has its length and its own virtual address
-    For Each sName As String In ["bo", "by", "sh", "in", "lo", "si", "fl", "da", "st", "ar"]
+    For Each sName As String In ["bo", "by", "sh", "in", "lo", "si", "fl", "da", "po", "st", "ar"]
         p = a.RealAddress(sName)
         Assert.Equals(CLong(Pointer@(p + 8)), CLong(p) - CLong(a.VarStore.DataAddress), "RealAddress of the block of " & sName)
         Assert.Equals(CLong(a.VarPtr(sName)), CLong(a.RealDataAddress(sName)), "VarPtr and RealDataAddress the same for " & sName)
@@ -224,6 +225,7 @@ Public Sub fAddressesByName()
     Assert.Equals(CFloat(Single@(a.RealDataAddress("si"))), 2.5, "Single")
     Assert.Equals(Float@(a.RealDataAddress("fl")), 1.5, "Float")
     Assert.Equals(Date@(a.RealDataAddress("da")), dNow, "Date")
+    Assert.Equals(CLong(Pointer@(a.RealDataAddress("po"))), 123456789012, "Pointer")
     Assert.Equals(String@(a.RealDataAddress("st")), "shmt text", "String")
     Assert.Equals(Float@(a.RealDataAddress("shmtlb?fl")), 7.25, "Float in a namespace")
     a["sa"] = New ShmArray(a, [5])                                ' ("ar" is a stored copy of a Gambas array, this one lives there)

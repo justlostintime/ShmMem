@@ -717,15 +717,22 @@ Public Sub Atptr(svptr As Variant) As Pointer
         Case -1
             vptr = svptr.length
 
-        Case gb.Long, gb.Float, gb.Pointer                            ' aligned to 8 bytes: not right behind the type
-            vptr = RealAddress(svptr.address + SizeOf(DPointer) - SizeOf(gb.Pointer))
+        ' Each value is the last field of its structure: 8 byte values are aligned, not right behind the type
+        Case gb.Long
+            vptr = RealAddress(svptr.address + SizeOf(dLong) - SizeOf(gb.Long))
+
+        Case gb.Float
+            vptr = RealAddress(svptr.address + SizeOf(dFloat) - SizeOf(gb.Float))
+
+        Case gb.Pointer
+            vptr = RealAddress(svptr.address + SizeOf(dPointer) - SizeOf(gb.Pointer))
 
         Case gb.Date
-            vptr = RealAddress(svptr.address + SizeOf(DDate) - SizeOf(gb.Date))
+            vptr = RealAddress(svptr.address + SizeOf(dDate) - SizeOf(gb.Date))
 
-        Case Else
-            Dim hdrsize As Integer = SizeOf(gb.long) + SizeOf(gb.pointer) + SizeOf(gb.integer)
-            vptr = RealAddress(svptr.address + hdrsize)
+        Case Else                                                     ' Boolean, Byte, Short, Integer, Single: all at the same place.
+            ' (dByte, dBoolean and dShort are filled up behind the value, so not by their own size)
+            vptr = RealAddress(svptr.address + SizeOf(dInteger) - SizeOf(gb.Integer))
 
     End Select
     Return vptr
