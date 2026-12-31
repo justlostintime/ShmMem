@@ -102,6 +102,23 @@ Static Public Sub GetListType(mVarmem As ShmVarStorage, itype As Integer) As Var
 
 End
 
+'' The names of all named segments of this user that exist now, those of other programs too, sorted. None is opened
+Static Public Sub Segments() As String[]
+
+    Dim aNames As New String[]
+    Dim sFile, sName, sOwner As String
+
+    For Each sFile In Dir("/dev/shm", "*_Data")
+        sName = Left(sFile, -5)
+        If Not Exist("/dev/shm" &/ sName & "_Symbols") Then Continue
+        sOwner = ""
+        Try sOwner = Stat("/dev/shm" &/ sFile).User                    ' (it may be gone by now)
+        If sOwner = User.Name Then aNames.Add(sName)
+    Next
+    Return aNames.Sort()
+
+End
+
 '' Remove the Shared memory segment  by force
 '' When this program has it open, that object is taken off the list of open segments: the name can be made again. Closing
 '' the object later only unmaps it, it must not remove a new segment of that name
@@ -916,6 +933,25 @@ End
 Public Sub {SizeOf}(Value As Variant) As Long
 
     Return MyVarMem.SizeOf(Value)
+
+End
+
+'' The name of a variable's type, without reading its value: Integer, String, ShmList, String[] ... SymName may be "a?x"
+Public Sub VarType(SymName As String) As String
+
+    Dim ns As Variant[] = GetNameSpace(SymName)
+
+    Return ns[0].Vars.TypeOfVar(ns[1])
+
+End
+
+'' The bytes of memory a variable takes, without reading its value: all its blocks with their headers, for a list or an
+'' array those of its entries too. One ShmValue or list in two variables counts for both. SymName may be "a?x"
+Public Sub VarBytes(SymName As String) As Long
+
+    Dim ns As Variant[] = GetNameSpace(SymName)
+
+    Return ns[0].Vars.BytesOfVar(ns[1])
 
 End
 

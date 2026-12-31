@@ -228,7 +228,7 @@ Public Sub fAddressesByName()
     Assert.Equals(CLong(Pointer@(a.RealDataAddress("po"))), 123456789012, "Pointer")
     Assert.Equals(String@(a.RealDataAddress("st")), "shmt text", "String")
     Assert.Equals(Float@(a.RealDataAddress("shmtlb?fl")), 7.25, "Float in a namespace")
-    a["sa"] = New ShmArray(a, [5])                                ' ("ar" is a stored copy of a Gambas array, this one lives there)
+    a["sa"] = New ShmArray(a, [5])                                ' ("ar" too: the library stores a Gambas array as one)
     hArray = a["sa"]
     hArray[0] = 1.5
     hArray[1] = 2.5
@@ -284,5 +284,133 @@ Public Sub gAddressRange()
     Try p = a.RealDataAddress(-1)
     Assert.Error("RealDataAddress below 0")
     a.Close()
+
+End
+
+'' Store it, and compare VarBytes with what it really took, VarType with the type
+Private Sub CheckVar(a As ShmMem, sName As String, vValue As Variant, sType As String)
+
+    Dim iBefore As Long = a.UsedMem
+
+    a[sName] = vValue
+    Assert.Equals(a.VarBytes(sName), a.UsedMem - iBefore, "VarBytes of " & sName)
+    Assert.Equals(a.VarType(sName), sType, "VarType of " & sName)
+    If sType <> "Collection" And TypeOf(vValue) = gb.Object Then Assert.Equals(Object.Type(a[sName]), sType, "reading " & sName & " gives the same type")
+
+End
+
+Public Sub hTypesAndBytes()
+
+    Dim a As ShmMem
+    Dim iBefore, iSum As Long
+    Dim hList As ShmList
+    Dim hQueue As ShmQueue
+    Dim hArray As ShmArray
+    Dim hValue As ShmValue
+    Dim sName As String
+    Dim i As Integer
+
+    Clean()
+    a = New ShmMem(900000, "shmtla", 200)
+    CheckVar(a, "bo", True, "Boolean")
+    CheckVar(a, "by", CByte(200), "Byte")
+    CheckVar(a, "sh", CShort(-300), "Short")
+    CheckVar(a, "in", 1234567, "Integer")
+    CheckVar(a, "lo", 12345678901, "Long")
+    CheckVar(a, "si", CSingle(2.5), "Single")
+    CheckVar(a, "fl", 1.5, "Float")
+    CheckVar(a, "da", Now, "Date")
+    CheckVar(a, "po", CPointer(1234), "Pointer")
+    CheckVar(a, "em", "", "String")
+    CheckVar(a, "st", "shmt text", "String")
+    CheckVar(a, "big", String$(100000, "x"), "String")
+    Assert.Ok(a.VarBytes("big") > 100000, "a long text is counted")
+    CheckVar(a, "sa", ["one", "two"], "ShmArray")                 ' (stored as one by the library)
+    CheckVar(a, "ia", [1, 2, 3], "ShmArray")
+    CheckVar(a, "va", [1, "two", 3.5], "ShmArray")
+    CheckVar(a, "co", ["a": 1, "b": 2], "Collection")
+    a.Vars["raw"] = ["x", "y"]                                    ' straight into the symbol table it stays a Gambas array
+    Assert.Equals(a.VarType("raw"), "String[]", "VarType of a stored Gambas array")
+    a.Vars["raw"] = [1.5]
+    Assert.Equals(a.VarType("raw"), "Float[]", "and of another in its place")
+    a["raw"] = 5
+    Assert.Equals(a.VarType("raw"), "Integer", "and of a number in its place")
+
+    iBefore = a.UsedMem
+    hList = New ShmList(a)
+    For i = 1 To 20
+        hList.Add(String$(50 * i, "y"))
+    Next
+    a["list"] = hList
+    Assert.Equals(a.VarBytes("list"), a.UsedMem - iBefore, "VarBytes of a list")
+    Assert.Equals(a.VarType("list"), "ShmList", "VarType of a list")
+
+    iBefore = a.UsedMem
+    hQueue = New ShmQueue(a)
+    For i = 1 To 5
+        hQueue.Add(i)
+    Next
+    a["queue"] = hQueue
+    Assert.Equals(a.VarBytes("queue"), a.UsedMem - iBefore, "VarBytes of a queue")
+    Assert.Equals(a.VarType("queue"), "ShmQueue", "VarType of a queue")
+
+    iBefore = a.UsedMem
+    hArray = New ShmArray(a, [10])
+    hArray[3] = "text"
+    hArray[9] = 1.5
+    a["array"] = hArray
+    Assert.Equals(a.VarBytes("array"), a.UsedMem - iBefore, "VarBytes of a ShmArray")
+    Assert.Equals(a.VarType("array"), "ShmArray", "VarType of a ShmArray")
+
+    iBefore = a.UsedMem
+    hValue = New ShmValue(a, 0, "", "a value")
+    a["value"] = hValue
+    Assert.Equals(a.VarBytes("value"), a.UsedMem - iBefore, "VarBytes of a ShmValue")
+    Assert.Equals(a.VarType("value"), "ShmValue", "VarType of a ShmValue")
+
+    For Each sName In a.Variables("*")
+        iSum += a.VarBytes(sName)
+    Next
+    Assert.Ok(iSum <= a.UsedMem And iSum > 100000, "all variables together are not more than UsedMem")
+
+    hList.Add(hList)                                              ' in itself
+    Assert.Ok(a.VarBytes("list") > 0, "a list that is in itself ends")
+
+    a.NewNameSpace(100000, "shmtlb", 50)
+    a["shmtlb?t"] = "inside"
+    Assert.Equals(a.VarType("shmtlb?t"), "String", "VarType in a namespace")
+    Assert.Equals(a.VarBytes("shmtlb?t"), a.NameSpace("shmtlb").VarBytes("t"), "VarBytes in a namespace")
+
+    Try i = a.VarBytes("nothere")
+    Assert.Error("VarBytes of an unknown variable raises an error")
+    Try sName = a.VarType("nothere")
+    Assert.Error("VarType of an unknown variable raises an error")
+    a["after"] = 1
+    Assert.Equals(a["after"], 1, "nothing stays locked after an error")
+
+    hValue = Null
+    hArray = Null
+    hQueue = Null
+    hList = Null
+    a.Close()
+
+End
+
+Public Sub iSegments()
+
+    Dim a, b, c As ShmMem
+
+    Clean()
+    Assert.NotOk(ShmMem.Segments().Exist("shmtla"), "not there yet")
+    b = New ShmMem(100000, "shmtlb", 50)
+    a = New ShmMem(100000, "shmtla", 50)
+    c = New ShmMem(100000)
+    Assert.Ok(ShmMem.Segments().Exist("shmtla") And ShmMem.Segments().Exist("shmtlb"), "both are listed")
+    Assert.Ok(ShmMem.Segments().Find("shmtla") < ShmMem.Segments().Find("shmtlb"), "sorted")
+    Assert.NotOk(ShmMem.Segments().Exist(""), "an unnamed one is not")
+    c.Close()
+    b.Close()
+    a.Close()
+    Assert.NotOk(ShmMem.Segments().Exist("shmtla"), "gone when it is closed")
 
 End

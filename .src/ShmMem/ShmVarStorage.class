@@ -252,6 +252,109 @@ Public Sub _free()
 
 End
 
+'' True when a block starts at VirtAddress: the address is inside this memory and the block's header has it too
+Private Sub _IsBlock(VirtAddress As Pointer) As Boolean
+
+    If VirtAddress < varmem.ManagedInfo.StartOfMem Then Return False
+    If VirtAddress + SizeOf(AllocHeader) > varmem.ManagedInfo.Length Then Return False
+    Return varmem.AllocPtr(VirtAddress).Address = VirtAddress
+
+End
+
+'' The bytes of all blocks that the variable at VirtAddress takes, their headers included: a string's or an object's
+'' data, the entries of a list and their values too. The values must be locked: then no block is freed meanwhile. A
+'' list or array being changed just now may have an address that is no block (any more): that one is passed over.
+'' Seen has the lists, arrays and values counted already, one that is in itself is counted once
+Public Sub _BytesAt(VirtAddress As Pointer, Optional Seen As Long[]) As Long
+
+    Dim hBlock As AllocHeader
+    Dim hVar As DPointer
+    Dim hList As dList
+    Dim hArray As dArray
+    Dim hValue As dValue
+    Dim iBytes, iLeft, i As Long
+    Dim pItem, pSlots As Pointer
+
+    If Not _IsBlock(VirtAddress) Then Return 0
+    hBlock = varmem.AllocPtr(VirtAddress)
+    If hBlock.Type = FreeBlock Then Return 0
+    iBytes = hBlock.Length
+
+    If hBlock.Type = gb.String Or If hBlock.Type = gb.Object Then
+        hVar = RealAddress(VirtAddress)
+        Return iBytes + _BytesAt(hVar.Value, Seen)
+    Endif
+    If Not UserClasses.Exist(CStr(hBlock.Type)) Then Return iBytes                 ' plain data
+
+    If Seen = Null Then Seen = New Long[]
+    If Seen.Exist(CLong(VirtAddress)) Then Return 0
+    Seen.Add(CLong(VirtAddress))
+
+    Select Case hBlock.Type
+        Case ShmArray.cShmArray
+            hArray = RealAddress(VirtAddress)
+            iBytes += _BytesAt(hArray.Sema, Seen)
+            If Not _IsBlock(hArray.DataAddress) Then Return iBytes
+            hBlock = varmem.AllocPtr(hArray.DataAddress)
+            iBytes += hBlock.Length
+            iLeft = Min(CLong(hArray.Count), (hBlock.Length - SizeOf(AllocHeader)) \ SizeOf(gb.Pointer))
+            pSlots = RealDataAddress(hArray.DataAddress)
+            For i = 0 To iLeft - 1
+                pItem = Pointer@(pSlots + i * SizeOf(gb.Pointer))
+                If pItem <> 0 Then iBytes += _BytesAt(pItem, Seen)
+            Next
+
+        Case ShmValue.cShmValue
+            hValue = RealAddress(VirtAddress)
+            iBytes += _BytesAt(hValue.DataAddress, Seen)
+
+        Case Else                                                                  ' a list or queue: Value is its number of entries
+            hList = RealAddress(VirtAddress)
+            iBytes += _BytesAt(hList.Sema, Seen)
+            iLeft = hList.Value
+            pItem = hList.Next
+            While iLeft > 0
+                If Not _IsBlock(pItem) Then Break
+                hList = RealAddress(pItem)
+                iBytes += hList.Length + _BytesAt(hList.Value, Seen)
+                pItem = hList.Next
+                Dec iLeft
+            Wend
+    End Select
+    Return iBytes
+
+End
+
+'' The name of the type of the variable at VirtAddress: Integer, String, ShmList, and for a stored Gambas object that of
+'' its class, String[] or Collection. The values must be locked
+Public Sub _TypeAt(VirtAddress As Pointer) As String
+
+    Dim hVar As DPointer = RealAddress(VirtAddress)
+    Dim hData As DStrObj
+    Dim iType, i As Integer
+    Dim sName As String
+
+    If hVar.Type = gb.Null Then Return "Null"
+    If hVar.Type <> gb.Object Then Return Replace(Trim(GetTextType(hVar.Type)), "*", "")    ' the table has "*Integer"
+    If hVar.Value = 0 Then Return "Null"
+    iType = varmem.AllocPtr(hVar.Value).Type
+    If UserClasses.Exist(CStr(iType)) Then Return UserClasses[CStr(iType)]
+
+    ' Gambas writes a letter first: of an object with a name its length and the name follow
+    hData = RealAddress(hVar.Value)
+    Select Case Chr$(hData.Value[0])
+        Case "a", "b", "o", "p"
+            For i = 2 To hData.Value[1] + 1
+                sName &= Chr$(hData.Value[i])
+            Next
+            If sName Then Return sName
+        Case "c", "C", "d", "D"
+            Return "Collection"
+    End Select
+    Return Object.Type(getObject(hVar))                                            ' written in another way: read it
+
+End
+
 '' Allocate a simple {int,long.. etc}
 '' gambas variable in the shared memory
 Private Sub AllocSimpleVar() As Pointer

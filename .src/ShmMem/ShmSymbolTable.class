@@ -687,6 +687,49 @@ Public Sub _get(SymName As String) As Variant
 
 End
 
+'' The type of a variable by name, and the bytes it takes: neither reads its value. The values are locked meanwhile, as
+'' for reading it, and unlocked also when it fails
+Public Sub TypeOfVar(SymName As String) As String
+
+    Return Describe(SymName, False)
+
+End
+
+Public Sub BytesOfVar(SymName As String) As Long
+
+    Return Describe(SymName, True)
+
+End
+
+Private Sub Describe(SymName As String, bBytes As Boolean) As Variant
+
+    Dim index, pValue As Pointer
+    Dim vResult As Variant
+    Dim sError As String
+
+    VarMem.Lock()                                                ' before it is looked for: it can not be removed then
+    Try index = Locate(SymName)
+    If Error Then
+        sError = Error.Text
+    Else If index = NoEntry Then
+        sError = "Unknown Symbol " & SymName
+    Else
+        pValue = SymMem.Table[index].Address
+        If bBytes Then
+            vResult = 0
+            If pValue <> 0 Then Try vResult = VarMem._BytesAt(pValue)
+        Else
+            vResult = "Null"
+            If pValue <> 0 Then Try vResult = VarMem._TypeAt(pValue)
+        Endif
+        If Error Then sError = Error.Text
+    Endif
+    VarMem.Unlock()
+    If sError Then Error.Raise(sError)
+    Return vResult
+
+End
+
 Public Sub _put(value As Variant, SymName As String)
 
     Dim SymbolIndex As Pointer
