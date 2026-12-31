@@ -3,7 +3,7 @@
 ' Author Westwood JustLostintime
 'Released Under:
 '  GNU GENERAL Public LICENSE
-'  Version 3, 29 June 2007
+'  Version 2, June 1991, or (at your option) any later version
 '  See project license file.
 
 Export
@@ -250,7 +250,7 @@ Public Sub _new(Optional VarMemLength As Variant = VarMemDefault, MemName As Str
 
         VarStore = New ShmMemBlock(VarMemLength, VarStoreName, LockTimeOut, isExecutable, setPermissions, AttachOnly, ImageFile <> "")
         bHeld = ImageFile <> "" And VarStore.Created               ' openers wait in their _new until the image is in
-        Try SymStore = New ShmMemBlock((ShmSymbolTable.SymbolLength() * MaxSymbols) + ShmSymbolTable.InfoLength(), SymStoreName, LockTimeOut, False, ShmMemBlock.DefaultPermissions, AttachOnly)
+        Try SymStore = New ShmMemBlock(ShmSymbolTable.TableBytes(MaxSymbols), SymStoreName, LockTimeOut, False, ShmMemBlock.DefaultPermissions, AttachOnly)
         If Error Then
             Dim sError As String = Error.Text
             If bHeld Then VarStore.Release()
@@ -266,7 +266,7 @@ Public Sub _new(Optional VarMemLength As Variant = VarMemDefault, MemName As Str
         SymStoreName = ""
         $Signature = Str(Now) & ":" & Str(Timer) & ":" & Application.version
         VarStore = New ShmMemBlock(VarMemLength, MemName, LockTimeOut, isExecutable, setPermissions)
-        SymStore = New ShmMemBlock((ShmSymbolTable.SymbolLength() * MaxSymbols) + ShmSymbolTable.InfoLength(), MemName, LockTimeOut)
+        SymStore = New ShmMemBlock(ShmSymbolTable.TableBytes(MaxSymbols), MemName, LockTimeOut)
     Endif
 
     VarStore.Signature = $Signature

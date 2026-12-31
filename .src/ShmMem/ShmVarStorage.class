@@ -3,7 +3,7 @@
 ' Author Westwood JustLostintime
 ' Released Under:
 '  GNU GENERAL Public LICENSE
-'    Version 3, 29 June 2007
+'    Version 2, June 1991, or (at your option) any later version
 '    See project license file.
 
 Export
@@ -19,6 +19,8 @@ Private varmem As ShmManage
 Private Storage As ShmMemBlock
 Static Public DefaultAlloc As Integer = 1024  '' Default increments used when allocating string and object memory
 Public Const MaxArrayDims As Integer = 10     '' Max number of array dims
+
+Private Extern memcpy(Dest As Pointer, Source As String, Length As Pointer) As Pointer In "libc:6"
 
 Public Struct AllocHeader
     Length As Long                            '' Length including header
@@ -407,7 +409,10 @@ Public Sub set(value As Variant, Optional VirtAddress As Pointer = 0) As Pointer
         MyVar = AllocSimpleVar()              '' allocate a simple variable structure
         Storage.Exclusive()
         Try _put(value, Myvar)
-        If Error Then sError = Error.Text
+        If Error Then
+            sError = Error.Text
+            Try Me.Free(MyVar)                '' nor its memory
+        Endif
         Storage.Release()                     '' not kept locked by an error
         If $bDebug Then Print Application.id, "set ShmVarStorage.release " & value & ":" & VirtAddress
     Endif
@@ -436,6 +441,8 @@ Public Sub _getType(virtAddress As Pointer, type As Integer) As Variant
             Return getObject(svptr)
         Case -1
             Return svptr.length
+        Case gb.Null
+            Return Null
         Case Else
             Return svptr.value
     End Select
@@ -511,6 +518,7 @@ Public Sub _puttype(value As Variant, VirtAddress As Pointer, mytype As Integer)
 
     Dim tmpptr As Variant
 
+    If mytype = gb.Object And If value = Null Then mytype = gb.Null
     Dim vptr As Variant = Getpointer(MyType, VirtAddress)
 
     If VirtAddress <> vptr.Address Then
@@ -530,6 +538,8 @@ Public Sub _puttype(value As Variant, VirtAddress As Pointer, mytype As Integer)
     Endif
 
     Select Case mytype
+        Case gb.Null                                             ' the type says it all
+            vptr.value = 0
         Case gb.String
             tmpptr = Getpointer(vptr.type, VirtAddress)
             putstring(value, vptr)
@@ -578,27 +588,33 @@ Private Sub putstring(value As String, vptr As DPointer)
         Error.Raise("ShmVarStorage: internal error, a string block of " & CStr(TmpPtr.Length) & " bytes, less than " & CStr(DefaultAlloc))
     Endif
 
-    Dim copyLen As Integer = IIf(value.len + 1 < Length, value.len + 1, length - 1)
-    Dim srcstr As Byte[] = byte[].FromString(value)
-    For j As Integer = 0 To srcstr.Max
-        tmpptr.Value[j] = srcstr[j]
-    Next
-    tmpptr.Value[j] = 0
-    ' strncpy(tmpptr.Value.Data, value, copyLen)
-    tmpptr.WriteLen = copylen
+    ' by its address, not by tmpptr.Value[]: that has 1000000 bytes at most
+    Dim pText As Pointer = RealAddress(vptr.Value) + SizeOf(DStrObjInfo)
+    memcpy(pText, value, value.Len)
+    Byte@(pText + value.Len) = 0
+    tmpptr.WriteLen = value.Len + 1
 
 End
 
 '' Get a string from the memory
 Private Sub getstring(vptr As DPointer) As String
 
-    Dim tmpptr As Dstrobj = GetPointer(StrData, vptr.value)
+    Dim tmpptr As Dstrobj
+    Dim pText As Pointer
+    Dim sText As String
+    Dim hFile As File
 
-    If tmpptr.WriteLen > 1000000 Then
-        Return String@(tmpptr.Value.data)
-    Else
-        Return tmpptr.Value.ToString()
+    If vptr.value = 0 Then Return ""                             ' there was no room for it
+    tmpptr = GetPointer(StrData, vptr.value)
+    If tmpptr.WriteLen <= 1000000 Then                           ' the bytes that Value has: this is the fastest way
+        sText = tmpptr.Value.ToString()
+        If Len(sText) >= tmpptr.WriteLen - 1 Then Return sText
     Endif
+    pText = RealAddress(vptr.value) + SizeOf(DStrObjInfo)        ' longer, or with zero bytes: ToString stops at the first
+    hFile = Memory pText For Read
+    sText = Read #hFile, tmpptr.WriteLen - 1
+    Close #hFile
+    Return sText
 
 End
 
@@ -754,6 +770,9 @@ Public Sub Getpointer(Type As Integer, VirtAddress As Pointer) As Variant
             Dim sString As DPointer = realAddr
             Return sString
             ' Return AllocPointer(realAddr, RealAddr, 0)
+        Case gb.Null                                             ' the biggest of the simple ones: its value is all zero
+            Dim sNull As DPointer = realAddr
+            Return sNull
         Case gb.Object
             Dim sObject As DPointer = realAddr
             Return sObject

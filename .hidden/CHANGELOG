@@ -11,6 +11,11 @@
 - Fixed ForceDelete of a memory the program itself has open: it stayed in the list, and a new one of the same name was
   the deleted one
 - Fixed reading a broken variable file: values read later from a stream went into the wrong memory
+- Fixed texts of 1000000 bytes and more, they could not be stored, and texts with a zero byte, they were cut there.
+  Storing a long text is much faster
+- Fixed storing Null, it raised an error. A value that can not be stored loses no memory any more
+- Fixed MaxSymbols: there was room for 13 variables fewer than asked for, and 12 or fewer failed
+- The headers of the source files say GPL version 2 or later now, as the project's license does
 
 * Tue Dec 29 2026 brian <justlostintime@gmail.com> 2.4.3
 - Updates to support mint 27

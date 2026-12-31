@@ -495,3 +495,118 @@ Public Sub jObserve()
     Assert.Error("a sub that is not there raises an error")
 
 End
+
+Private Sub CheckText(a As ShmMem, sText As String, sWhat As String)
+
+    a["t"] = sText
+    Assert.Equals(Len(a["t"]), Len(sText), sWhat & ": length")
+    Assert.Ok(a["t"] = sText, sWhat & ": the same")
+
+End
+
+Public Sub kTexts()
+
+    Dim a As ShmMem
+    Dim sBig, sZero As String
+    Dim iUsed As Long
+    Dim i As Integer
+
+    Clean()
+    a = New ShmMem(9000000, "shmtla", 50)
+    iUsed = a.UsedMem
+    sBig = String$(999999, "x")
+    CheckText(a, sBig, "999999 bytes")
+    sBig &= "y"
+    CheckText(a, sBig, "1000000 bytes")
+    sBig &= "z"
+    CheckText(a, sBig, "1000001 bytes")
+    sBig &= sBig & sBig
+    CheckText(a, sBig, "3000003 bytes")
+    sZero = "ab" & Chr$(0) & "cd"
+    CheckText(a, sZero, "a zero byte")
+    CheckText(a, Chr$(0) & Chr$(0), "zero bytes only")
+    CheckText(a, sBig & Chr$(0) & sBig, "a long one with a zero byte")
+    CheckText(a, "", "empty")
+    CheckText(a, "äöü€", "UTF-8")
+    a["list"] = [sZero, "b"]
+    Assert.Ok(a["list"][0] = sZero, "in an array")
+    a.SaveVar("t", $sDir & ".t")
+    a["t"] = sZero
+    a.SaveVar("t", $sDir & ".t")
+    a.LoadVar($sDir & ".t", "u")
+    Assert.Ok(a["u"] = sZero, "saved to a file and loaded")
+    a.Remove("t")
+    a.Remove("u")
+    a.Remove("list")
+
+    iUsed = a.UsedMem
+    For i = 1 To 5
+        Try a["full"] = sBig & sBig & sBig & sBig
+        If Not Error Then Break
+    Next
+    Assert.Error("a text that does not fit raises an error")
+    Assert.NotOk(a.Exist("full"), "and makes no variable")
+    Assert.Equals(a.UsedMem, iUsed, "and no memory is lost by it")
+    a.Close()
+
+End
+
+Public Sub lNull()
+
+    Dim a As ShmMem
+    Dim hNothing As Object
+    Dim iUsed As Long
+
+    Clean()
+    a = New ShmMem(400000, "shmtla", 50)
+    iUsed = a.UsedMem
+    a["n"] = Null
+    Assert.Ok(a.Exist("n"), "a variable that holds Null exists")
+    Assert.Null(a["n"], "and gives Null")
+    Assert.Equals(a.VarType("n"), "Null", "its type")
+    Assert.Equals(a.VarBytes("n"), a.UsedMem - iUsed, "its bytes")
+    a["n"] = "text"
+    Assert.Equals(a["n"], "text", "a text in its place")
+    a["n"] = Null
+    Assert.Null(a["n"], "and Null in place of the text")
+    Assert.Equals(a.VarBytes("n"), a.UsedMem - iUsed, "the text's memory is free again")
+    a["n"] = 5
+    Assert.Equals(a["n"], 5, "a number in its place")
+    a["n"] = hNothing
+    Assert.Null(a["n"], "an object that is Null")
+    a["ar"] = [1, Null, 3]
+    Assert.Null(a["ar"][1], "in an array")
+    Assert.Equals(a["ar"][2], 3, "and what follows it")
+    a["shown"] = 1
+    a.SaveImage($sDir & ".image")
+    a.Clear()
+    a.LoadImage($sDir & ".image")
+    Assert.Ok(a.Exist("n"), "saved in an image and loaded")
+    Assert.Null(a["n"], "still Null")
+    a.Remove("n")
+    Assert.NotOk(a.Exist("n"), "removed")
+    a.Close()
+
+End
+
+Public Sub mMaxSymbols()
+
+    Dim a As ShmMem
+    Dim iMax, i As Integer
+
+    Clean()
+    For Each iMax In [1, 5, 10, 13, 50, 200]
+        a = New ShmMem(400000, "shmtla", iMax)
+        i = 0
+        Do
+            Try a["v" & i] = i
+            If Error Then Break
+            Inc i
+            If i > iMax + 50 Then Break
+        Loop
+        Assert.Equals(i, iMax, "room for as many as asked: " & iMax)
+        Assert.Equals(a["v" & (iMax - 1)], iMax - 1, "and the last is right")
+        a.Close()
+    Next
+
+End

@@ -3,7 +3,7 @@
 ' Author Westwood JustLostintime
 'Released Under:
 '  GNU GENERAL Public LICENSE
-'  Version 3, 29 June 2007
+'  Version 2, June 1991, or (at your option) any later version
 '  See project license file.
 
 Export
@@ -53,6 +53,8 @@ End Struct
 Static Private NoEntry As Pointer = CPointer(-1)        '' &hffffffffff
 '' Symbol.Type of a slot whose symbol was removed while others follow it in its list: not used, its links still count
 Private Const Removed As Integer = -99
+Private Const SlotsUnused As Integer = 10
+Private Const ControlSymbols As Integer = 3
 
 Public SymTblMem As ShmMemBlock                        '' The Memory block manager
 Public VarMem As ShmVarStorage                             '' the variable allocation and deletion manager
@@ -234,6 +236,14 @@ Static Public Sub InfoLength() As Integer
 
 End
 
+'' The bytes of memory a table for MaxSymbols variables needs: its slots at the end are never used, and the control
+'' symbols #onnew, #onremove and #onany take one each
+Static Public Sub TableBytes(MaxSymbols As Integer) As Long
+
+    Return CLong(SizeOf(symbol)) * (MaxSymbols + SlotsUnused + ControlSymbols) + SizeOf(TableInfo)
+
+End
+
 '' Create a new symbol table, provide the symbol table memory and
 '' the Variable storage information
 Public Sub _new(MemBlock As ShmMemBlock, DataMem As ShmVarStorage, Optional ActivateCache As Boolean = False)
@@ -253,7 +263,7 @@ Public Sub _new(MemBlock As ShmMemBlock, DataMem As ShmVarStorage, Optional Acti
     SymInfo = MemBlock.DataAddress
 
     If Not SymInfo.Initialized Then
-        SymInfo.count = (SymTblMem.DataLength / SizeOf(Symbol)) - 10
+        SymInfo.count = (SymTblMem.DataLength / SizeOf(Symbol)) - SlotsUnused
         SymInfo.LastUpdate = Timer
         SymInfo.Initialized = True
         SymInfo.Collisions = 0

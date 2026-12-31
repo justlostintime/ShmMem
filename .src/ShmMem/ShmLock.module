@@ -3,7 +3,7 @@
 ' Author Westwood JustLostintime
 'Released Under:
 '  GNU GENERAL Public LICENSE
-'  Version 3, 29 June 2007
+'  Version 2, June 1991, or (at your option) any later version
 '  See project license file.
 
 ''' Process shared, robust, recursive mutexes for the locks of ShmMemBlock and ShmList.

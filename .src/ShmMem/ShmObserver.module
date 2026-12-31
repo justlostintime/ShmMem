@@ -1,5 +1,11 @@
 ' Gambas module file
 
+' Author Westwood JustLostintime
+'Released Under:
+'  GNU GENERAL Public LICENSE
+'  Version 2, June 1991, or (at your option) any later version
+'  See project license file.
+
 '' Tells objects of this program which named memories come and go, ShmMem.Observe. The system reports it (inotify): each
 '' memory is two files in /dev/shm, <name>_Data and <name>_Symbols. No memory is opened, the other programs do nothing
 '' for it. A program killed with its memory open leaves the files: the memory is still there, so there is no message.
