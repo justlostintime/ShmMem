@@ -1,0 +1,234 @@
+' Gambas module file
+
+'' Tells objects of this program which named memories come and go, ShmMem.Observe. The system reports it (inotify): each
+'' memory is two files in /dev/shm, <name>_Data and <name>_Symbols. No memory is opened, the other programs do nothing
+'' for it. A program killed with its memory open leaves the files: the memory is still there, so there is no message.
+'' Not by the component gb.inotify: a forked Task inherits the watch, and that reads the parent's messages away there
+
+Private Extern inotify_init1(iFlags As Integer) As Integer In "libc:6"
+Private Extern inotify_add_watch(iFile As Integer, sPath As String, iMask As Integer) As Integer In "libc:6"
+Private Extern ReadFile(iFile As Integer, pBuffer As Pointer, iLength As Pointer) As Pointer In "libc:6" Exec "read"
+Private Extern CloseFile(iFile As Integer) As Integer In "libc:6" Exec "close"
+
+'' What is read for each event, its file's name follows: Length bytes, filled up with zeros
+Public Struct FileEvent
+    WatchId As Integer                                  '' which watch it is of, we have one
+    Mask As Integer                                     '' what happened, one of the constants below
+    Cookie As Integer                                   '' not used here
+    Length As Integer                                   '' of the name
+End Struct
+
+Private Const Created As Integer = &H100                ' IN_CREATE
+Private Const Deleted As Integer = &H200                ' IN_DELETE
+Private Const Overflow As Integer = &H4000              ' IN_Q_OVERFLOW: more events than the system keeps, some are lost
+Private Const NoWaitNoExec As Integer = &H80800         ' IN_NONBLOCK, IN_CLOEXEC: programs we start do not get it
+Private Const BufferLength As Integer = 16384
+
+Private Const Folder As String = "/dev/shm"
+Private Const DataEnd As String = "_Data"
+Private Const SymbolsEnd As String = "_Symbols"
+
+Private $aObjects As New Object[]                       ' who is told
+Private $aFunctions As New String[]                     ' and by which of its subs, same index
+Private $iWatch As Integer = -1                         ' the descriptor of the watch
+Private $hWatch As File                                 ' the same for the event loop
+Private $iPid As Integer                                ' the process it belongs to
+Private $aKnown As New String[]                         ' the memories that are there, as far as we were told
+
+'' Call NotifyFunction(Name As String, Added As Boolean) of the object for each memory made or removed from now on
+Public Sub Add(NotifyObject As Object, NotifyFunction As String)
+
+    Dim i As Integer
+
+    If NotifyObject = Null Then Error.Raise("ShmMem.Observe: no object to notify")
+    If Not HasSub(NotifyObject, NotifyFunction) Then Error.Raise("ShmMem.Observe: there is no public sub " & Quote(NotifyFunction))
+    DropInherited()
+    If $hWatch = Null Then StartWatch()
+    i = Position(NotifyObject)
+    If i >= 0 Then
+        $aFunctions[i] = NotifyFunction                 ' told once, by the sub given last
+    Else
+        $aObjects.Add(NotifyObject)
+        $aFunctions.Add(NotifyFunction)
+    Endif
+
+End
+
+'' The object is told nothing any more. The last one ends the watch
+Public Sub Remove(NotifyObject As Object)
+
+    Dim i As Integer
+
+    DropInherited()
+    i = Position(NotifyObject)
+    If i < 0 Then Return
+    $aObjects.Remove(i)
+    $aFunctions.Remove(i)
+    If $aObjects.Count = 0 Then EndWatch()
+
+End
+
+Private Sub HasSub(hObject As Object, sName As String) As Boolean
+
+    Dim hClass As Class
+
+    If Not sName Then Return False
+    If hObject Is Class Then
+        hClass = hObject
+    Else
+        hClass = Object.Class(hObject)
+    Endif
+    Return hClass.Exist(sName)
+
+End
+
+Private Sub Position(hObject As Object) As Integer
+
+    Dim i As Integer
+
+    For i = 0 To $aObjects.Max
+        If $aObjects[i] = hObject Then Return i
+    Next
+    Return -1
+
+End
+
+Private Sub StartWatch()
+
+    $iWatch = inotify_init1(NoWaitNoExec)
+    If $iWatch < 0 Then Error.Raise("ShmMem.Observe: the system gives no watch")
+    If inotify_add_watch($iWatch, Folder, Created Or Deleted) < 0 Then
+        CloseFile($iWatch)
+        $iWatch = -1
+        Error.Raise("ShmMem.Observe: the system can not watch " & Folder)
+    Endif
+    $hWatch = Open "." & CStr($iWatch) For Read Watch   ' (closing this one leaves the descriptor open)
+    Object.Attach($hWatch, ShmObserver, "Memory")
+    $iPid = Application.Id
+    $aKnown = ShmMem.Segments()                         ' after the watch began: none is missed between the two
+
+End
+
+Private Sub EndWatch()
+
+    If $hWatch Then
+        Object.Detach($hWatch)
+        Try Close $hWatch
+    Endif
+    $hWatch = Null
+    If $iWatch >= 0 Then CloseFile($iWatch)
+    $iWatch = -1
+    $aKnown.Clear()
+
+End
+
+'' A forked Task inherits the watch and the objects of its parent: close our copy without reading it, the messages are
+'' for the parent. The objects are the parent's too
+Private Sub DropInherited()
+
+    If $hWatch = Null Or If $iPid = Application.Id Then Return
+    EndWatch()
+    $aObjects = New Object[]
+    $aFunctions = New String[]
+
+End
+
+'' Something happened in the folder: the event loop calls this
+Public Sub Memory_Read()
+
+    Dim pBuffer As Pointer
+    Dim iRead, iPos As Long
+    Dim hEvent As FileEvent
+    Dim aEvents As New Variant[]
+    Dim vEvent As Variant
+    Dim sError As String
+
+    DropInherited()
+    If $hWatch = Null Then Return
+    pBuffer = Alloc(BufferLength)
+    iRead = ReadFile($iWatch, pBuffer, BufferLength)
+    While iPos + SizeOf(FileEvent) <= iRead
+        hEvent = pBuffer + iPos
+        iPos += SizeOf(FileEvent)
+        If hEvent.Length > 0 Then
+            aEvents.Add([hEvent.Mask, String@(pBuffer + iPos) & ""])
+        Else
+            aEvents.Add([hEvent.Mask, ""])
+        Endif
+        iPos += hEvent.Length
+    Wend
+    Free(pBuffer)
+
+    For Each vEvent In aEvents                          ' the buffer is free: an error below leaves nothing behind
+        If $hWatch = Null Then Break                    ' ObserveStop meanwhile
+        Try OneEvent(vEvent[0], vEvent[1])
+        If Error And If Not sError Then sError = Error.Text
+    Next
+    If sError Then Error.Raise(sError)
+
+End
+
+Private Sub OneEvent(iMask As Integer, sFile As String)
+
+    Dim sName As String
+    Dim aNow As String[]
+
+    If iMask And Overflow Then                          ' see for ourselves what changed
+        aNow = ShmMem.Segments()
+        For Each sName In $aKnown.Copy()
+            If Not aNow.Exist(sName) Then Gone(sName)
+        Next
+        For Each sName In aNow
+            Added(sName)
+        Next
+        Return
+    Endif
+
+    If sFile Ends DataEnd Then
+        sName = Left(sFile, -Len(DataEnd))
+    Else If sFile Ends SymbolsEnd Then
+        sName = Left(sFile, -Len(SymbolsEnd))
+    Endif
+    If Not sName Then Return                            ' another file
+    If iMask And Deleted Then
+        Gone(sName)
+    Else If ShmMem.Segments().Exist(sName) Then         ' else its other file is still to come, or it is gone again
+        Added(sName)
+    Endif
+
+End
+
+Private Sub Added(sName As String)
+
+    If $aKnown.Exist(sName) Then Return
+    $aKnown.Add(sName)
+    Tell(sName, True)
+
+End
+
+Private Sub Gone(sName As String)
+
+    Dim i As Integer = $aKnown.Find(sName)
+
+    If i < 0 Then Return                                ' its first file went before
+    $aKnown.Remove(i)
+    Tell(sName, False)
+
+End
+
+'' An error in one object's sub does not keep the others from being told, it is raised at the end
+Private Sub Tell(sName As String, bAdded As Boolean)
+
+    Dim aObjects As Object[] = $aObjects.Copy()         ' they may call ObserveStop meanwhile
+    Dim aFunctions As String[] = $aFunctions.Copy()
+    Dim i As Integer
+    Dim sError As String
+
+    For i = 0 To aObjects.Max
+        If Position(aObjects[i]) < 0 Then Continue
+        Try Object.Call(aObjects[i], aFunctions[i], [sName, bAdded])
+        If Error And If Not sError Then sError = "ShmMem.Observe: " & aFunctions[i] & ": " & Error.Text
+    Next
+    If sError Then Error.Raise(sError)
+
+End

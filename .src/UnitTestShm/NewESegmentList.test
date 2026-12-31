@@ -2,6 +2,7 @@
 
 ' The list of open segments (ShmMem.Objects) and its "default" and "Override", ForceDelete of an open one, and the dumps
 
+Private $aSeen As New String[]                                    ' what Observe told us
 Private $sDir As String = Temp$("shmtlist")
 
 Private Sub Clean()
@@ -412,5 +413,85 @@ Public Sub iSegments()
     b.Close()
     a.Close()
     Assert.NotOk(ShmMem.Segments().Exist("shmtla"), "gone when it is closed")
+
+End
+
+'' Called by Observe
+Public Sub _Told(Name As String, Added As Boolean)
+
+    If Name Not Begins "shmt" Then Return                         ' other programs' memories
+    If Added Then
+        $aSeen.Add("+" & Name)
+    Else
+        $aSeen.Add("-" & Name)
+    Endif
+
+End
+
+Public Sub _ToldAndStop(Name As String, Added As Boolean)
+
+    _Told(Name, Added)
+    ShmMem.ObserveStop(Me)
+
+End
+
+Private Sub Seen() As String
+
+    Dim sSeen As String
+
+    Wait 0.1                                                      ' the messages come in the event loop
+    sSeen = $aSeen.Join(" ")
+    $aSeen.Clear()
+    Return sSeen
+
+End
+
+Public Sub jObserve()
+
+    Dim a, b As ShmMem
+
+    Clean()
+    a = New ShmMem(100000, "shmtla", 50)
+    ShmMem.Observe(Me, "_Told")
+    Assert.Equals(Seen(), "", "nothing for one that is there already")
+
+    b = New ShmMem(100000, "shmtlb", 50)
+    Assert.Equals(Seen(), "+shmtlb", "one message for a new one")
+    a.NewNameSpace(100000, "shmtlc", 50)
+    Assert.Equals(Seen(), "+shmtlc", "and for a namespace")
+    a["x"] = 1
+    a["shmtlc?y"] = 2
+    Assert.Equals(Seen(), "", "none for variables")
+    b.Close()
+    Assert.Equals(Seen(), "-shmtlb", "one when it goes")
+    a.Close()
+    Assert.Ok(Seen() == "-shmtlc -shmtla", "a namespace goes with its parent, and one that was there before")
+
+    a = New ShmMem(100000, "shmtla", 50)
+    a.Close()
+    Assert.Equals(Seen(), "", "made and gone before the message was read: nothing to look at")
+    a = New ShmMem(100000, "shmtla", 50)
+    Assert.Equals(Seen(), "+shmtla", "there again")
+    ShmMem.ForceDelete("shmtla")
+    b = New ShmMem(100000, "shmtla", 50)
+    Assert.Equals(Seen(), "-shmtla +shmtla", "deleted and made anew: both are told")
+
+    File.Save("/dev/shm/shmtother", "x")
+    File.Save("/dev/shm/shmtld_Data", "x")
+    Assert.Equals(Seen(), "", "other files are no memories")
+    Try Kill "/dev/shm/shmtother"
+    Try Kill "/dev/shm/shmtld_Data"
+    Assert.Equals(Seen(), "", "nor when they go")
+
+    ShmMem.Observe(Me, "_ToldAndStop")
+    b.Close()
+    Assert.Equals(Seen(), "-shmtla", "told once by the sub given last")
+    a = New ShmMem(100000, "shmtla", 50)
+    Assert.Equals(Seen(), "", "and nothing after ObserveStop")
+    ShmMem.ObserveStop(Me)
+    a.Close()
+
+    Try ShmMem.Observe(Me, "NoSuchSub")
+    Assert.Error("a sub that is not there raises an error")
 
 End

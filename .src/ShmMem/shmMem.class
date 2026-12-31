@@ -119,6 +119,24 @@ Static Public Sub Segments() As String[]
 
 End
 
+'' Tell NotifyObject which named segments of this user come and go: its public sub
+''     NotifyFunction(Name As String, Added As Boolean)
+'' is called for each one made (Added is True) or removed by any program, those of this program too. None is opened.
+'' Segments() has those that are there already. The messages come in the event loop; a program that observes goes on
+'' until ObserveStop
+Static Public Sub Observe(NotifyObject As Object, NotifyFunction As String)
+
+    ShmObserver.Add(NotifyObject, NotifyFunction)
+
+End
+
+'' No more messages to NotifyObject
+Static Public Sub ObserveStop(NotifyObject As Object)
+
+    ShmObserver.Remove(NotifyObject)
+
+End
+
 '' Remove the Shared memory segment  by force
 '' When this program has it open, that object is taken off the list of open segments: the name can be made again. Closing
 '' the object later only unmaps it, it must not remove a new segment of that name

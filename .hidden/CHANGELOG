@@ -2,6 +2,7 @@
 - New properties of a ShmMem: UsedMem, FreeMem and SizeMem, the bytes used, free and in all, as sharedmem has them
 - New: VarType and VarBytes, a variable's type and the bytes it takes, without reading its value
 - New: ShmMem.Segments, the names of all named memories of the user that exist, without opening them
+- New: ShmMem.Observe and ObserveStop, a message for each named memory made or removed, without opening it
 - New: DumpVar writes a variable, given by its name, to a file. Dump takes addresses only and says so for a name
 - Fixed RealAddress, RealDataAddress and VarPtr of a variable's name: RealAddress was always wrong, the other two for
   Long, Float, Date and Pointer variables and for one that holds a ShmArray
