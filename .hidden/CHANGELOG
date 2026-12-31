@@ -1,3 +1,14 @@
+* Thu Dec 31 2026 brian <justlostintime@gmail.com> 2.4.4
+- New properties of a ShmMem: UsedMem, FreeMem and SizeMem, the bytes used, free and in all, as sharedmem has them
+- New: DumpVar writes a variable, given by its name, to a file. Dump takes addresses only and says so for a name
+- Fixed RealAddress, RealDataAddress and VarPtr of a variable's name: RealAddress was always wrong, the other two for
+  Long, Float, Date and Pointer variables and for one that holds a ShmArray
+- RealAddress and RealDataAddress raise an error for a virtual address that is not inside the memory
+- Fixed opening the same memory twice in a program: the default memory was lost, closing any of them failed
+- Fixed ForceDelete of a memory the program itself has open: it stayed in the list, and a new one of the same name was
+  the deleted one
+- Fixed reading a broken variable file: values read later from a stream went into the wrong memory
+
 * Tue Dec 29 2026 brian <justlostintime@gmail.com> 2.4.3
 - Updates to support mint 27
 
