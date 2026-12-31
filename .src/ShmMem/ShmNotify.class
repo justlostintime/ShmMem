@@ -52,11 +52,13 @@ Public Struct Symbol
 End Struct
 
 'Extern sched_yield() As Integer In "libpthread:0"
+Private Extern fstat(iFile As Integer, pInfo As Pointer) As Integer In "libc:6"
+Private Const LinksOffset As Integer = 16               '' st_nlink in the struct stat (x86_64): 0 once the file is removed
 
 Public VarMem As ShmVarStorage                     '' The memory block to be used for creating queues
 Public SymMem As ShmSymbolTable = Null     ''  The Symbol Table holding variable information
 Private NotifyQueue As ShmList = Null                '' the shared memory queue used to store requests
-Private NotifyVars As Collection = Null                '' The local copy of all variables to be notified of
+Private NotifyVars As Collection = Null                '' variable name -> its requests, a ShmNotifyEntry[] in the order they were asked
 Private MyAppId As Long = 0                                 '' This variable defines the current tasks identity
 Private $cPidQueues As New Collection                       '' address -> address of each variable's pid list our queue is in
 ' Our queue is in the pid list of every variable we wait for. It is freed only after it left all of them: a writer
@@ -100,8 +102,10 @@ Public Sub _free()
 
 End
 
-'' Create a request to be notified when the value of a specific variable has changed
-Public Sub Notify(SymEntry As Symbol, CallObject As Variant, CallFunc As String, Optional timeout As Long = 0, Tag As String = "", Prefix As String = "")         '' Timeout of zero means wait for ever
+'' Create a request to be notified when the value of a specific variable has changed. A request is the variable, the
+'' object, its function and the tag: the same one asked again replaces the first, any other is one more.
+'' True when it is one more
+Public Sub Notify(SymEntry As Symbol, CallObject As Variant, CallFunc As String, Optional timeout As Long = 0, Tag As String = "", Prefix As String = "") As Boolean        '' Timeout of zero means wait for ever
 
     Dim PidQueue As ShmList
     Dim VarInfo As ShmNotifyEntry
@@ -146,27 +150,44 @@ Public Sub Notify(SymEntry As Symbol, CallObject As Variant, CallFunc As String,
     $cPidQueues[CStr(PidQueue.Address)] = PidQueue.Address
 
     '' Update the local list of variables waiting for dispatch notification
-    If tag = "" Then
-        ' We need to differentiate between being called from a module or from a class
-        Dim ClassName As String = GetClassName(CallObject)
-        Try tag = SymName & "_" & CallFunc & "_" & ClassName
-    Endif
+    Dim aRequests As ShmNotifyEntry[]
+    Dim iOld As Integer
 
-    VarInfo = New ShmNotifyEntry(SymEntry, CallObject, CallFunc, Me, Timeout, Tag) As "VarInfo"
+    VarInfo = New ShmNotifyEntry(SymEntry, CallObject, CallFunc, Me, Timeout, False, Tag) As "VarInfo"
+    VarInfo.Tag = Tag                                            ' as it was given, "" when it was not
     VarInfo.Prefix = Prefix                                      ' the namespace path the notify was asked with
 
-    If Not NotifyVars.Exist(SymName) Then
-        Dim todoList As New Collection(gb.ignorecase)   ' now create a collection of all the parts of this program asking for notification
-        NotifyVars.Add(todoList, SymName)               ' add the collection to the list of variables
-    Else
-        todoList = NotifyVars[SymName]
+    aRequests = NotifyVars[SymName]
+    If aRequests = Null Then
+        aRequests = New ShmNotifyEntry[]
+        NotifyVars[SymName] = aRequests
     Endif
+    iOld = FindRequest(aRequests, CallObject, CallFunc, Tag)
+    If iOld >= 0 Then
+        aRequests[iOld].Cancel()
+        aRequests[iOld] = VarInfo
+        Return False
+    Endif
+    aRequests.Add(VarInfo)
+    Return True
 
-    '    If todoList.Exist(tag) Then
-    '        Error.Raise("Notify  : Entry already defined for : Symbol=" & SymName & ", Class=" & ClassName & ",Function=" & CallFunc)
-    '    Endif
+End
 
-    NotifyVars[SymName].add(VarInfo, tag)                ' add the entry for this request
+'' Where the request of exactly this object, function and tag is in the list, -1 when it is not. CallFunc "" stands for
+'' any function: only a request that was given a tag can be stopped by that alone
+Private Sub FindRequest(aRequests As ShmNotifyEntry[], CallObject As Object, CallFunc As String, Tag As String) As Integer
+
+    Dim i As Integer
+    Dim hEntry As ShmNotifyEntry
+
+    For i = 0 To aRequests.Count - 1
+        hEntry = aRequests[i]
+        If hEntry.NotifyObject <> CallObject Then Continue
+        If hEntry.Tag <> Tag Then Continue
+        If CallFunc <> "" And If LCase(hEntry.NotifyFunc) <> LCase(CallFunc) Then Continue
+        Return i
+    Next
+    Return -1
 
 End
 
@@ -204,55 +225,44 @@ Public Sub GetClassName(BaseObject As Variant) As String
 
 End
 
-'' Stop notification of variable change
-Public Sub NotifyStop(SymEntry As Symbol, CallObject As Object, Optional CallFunc As String = "", Optional tag As String = "")
+'' Stop notification of variable change: the request with exactly this object, function and tag. The others stay.
+'' True when there was one
+Public Sub NotifyStop(SymEntry As Symbol, CallObject As Object, Optional CallFunc As String = "", Optional tag As String = "") As Boolean
 
     Dim PidQueue As ShmList
     Dim SymName As String
-    Dim Value As Variant
+    Dim aRequests As ShmNotifyEntry[]
+    Dim i As Integer
 
-    If SymEntry.NotifyBlock = 0 Then
-        Return
-    Endif
+    If MyAppId <> Application.Id Or If NotifyVars = Null Then Return False      ' nothing asked, or it was the parent of this Task
 
     SymName = SymEntry.Name.tostring()
+    aRequests = NotifyVars[SymName]
+    If aRequests = Null Then Return False
+    i = FindRequest(aRequests, CallObject, CallFunc, tag)
+    If i < 0 Then Return False
+    aRequests[i].Cancel()
+    aRequests.Remove(i)
+    If aRequests.Count > 0 Then Return True
 
-    ' We need to differentiate between being called from a module or from a class
-    Dim name As String = GetClassName(CallObject)
-
-    If tag = "" Then
-        tag = SymName & "_" & CallFunc & "_" & name
+    NotifyVars.Remove(SymName)                                  ' the last one of this variable: leave its pid list
+    If SymEntry.NotifyBlock <> 0 Then
+        PidQueue = New ShmList(VarMem, SymEntry.NotifyBlock)
+        Try PidQueue.RemoveExtId(NotifyQueue.Address)
+        If $cPidQueues.Exist(CStr(PidQueue.Address)) Then $cPidQueues.Remove(CStr(PidQueue.Address))
     Endif
-
-    If NotifyVars.Exist(SymName) Then                                                                    ' remove the variable info from the local dictionary
-        Dim todoList As Collection = NotifyVars[Symname]                                  ' get list of func waiting for var to change
-        Try todoList.remove(tag)                                                                                    ' try to remove it
-        If Error Then
-            Error.Raise("NotifyStop : Entry Not found for : Symbol=" & SymName & ", Class=" & Name & ",Function=" & CallFunc)
-        Endif
-        If todoList.count = 0 Then                                                                                   ' if nothing left in the list then clean up everything
-            NotifyVars.remove(SymName)
-            PidQueue = New ShmList(VarMem, SymEntry.NotifyBlock)
-            Try value = PidQueue.RemoveExtId(NotifyQueue.Address)                  ' remove the notify request  from the list of pid entries for this variable
-            If Not Error Then
-                If $cPidQueues.Exist(CStr(PidQueue.Address)) Then $cPidQueues.Remove(CStr(PidQueue.Address))
-                If NotifyVars.count = 0 Then
-                    Unregister()                        ' in no pid list any more: it can go
-                    NotifyQueue.Free(True)              ' global: Free() alone keeps it
-                    NotifyVars = Null
-                    NotifyQueue = Null
-                    Detach()                            ' nothing left to wait for
-                Endif
-                If PidQueue.count = 0 Then
-                    SymEntry.NotifyBlock = 0
-                    PidQueue.free()
-                    PidQueue = Null
-                Endif
-            Endif
-        Endif
-    Else
-        Error.Raise("NotifyStop : no notify request for Symbol=" & SymName & ", Class=" & Name)
+    If NotifyVars.Count = 0 Then
+        Unregister()                                            ' in no pid list any more: it can go
+        NotifyQueue.Free(True)                                  ' global: Free() alone keeps it
+        NotifyVars = Null
+        NotifyQueue = Null
+        Detach()                                                ' nothing left to wait for
     Endif
+    If PidQueue <> Null And If PidQueue.Count = 0 Then
+        SymEntry.NotifyBlock = 0
+        PidQueue.Free()
+    Endif
+    Return True
 
 End
 
@@ -350,12 +360,14 @@ Public Sub Deliver()
 
     If bDelivering Or If NotifyQueue = Null Then Return
     bDelivering = True
-    While NotifyQueue.count > 0                                 ' for each of the queued changes notify the requestor
+    While NotifyQueue <> Null                                   ' for each of the queued changes notify the requestor
+        If NotifyQueue.Count = 0 Then Break                     ' (a function told may stop our last request: no queue any more)
         Dim VarName As Variant = NotifyQueue.Pop()              ' get the name of the variable that changed
         Dim VarExtended As Variant[] = Split(varname, ";", "\"", True, False)   ' # type control variable may have extended information
-        Dim todoList As Collection = NotifyVars[VarExtended[0]] ' get the local todo list for this variable
-        If todolist = Null Then Continue                        ' if it does not exist then skip to next Queue
-        For Each myNotify As ShmNotifyEntry In todoList         ' Loop over the list
+        Dim aRequests As ShmNotifyEntry[] = NotifyVars[VarExtended[0]]          ' our requests for this variable
+        If aRequests = Null Then Continue                       ' if it does not exist then skip to next Queue
+        For Each myNotify As ShmNotifyEntry In aRequests.Copy() ' a copy: a function told may stop a request or make one
+            If myNotify.Cancelled Then Continue
             MyNotify.Newval(VarExtended)                        ' create an event for the change
         Next
     Wend
@@ -367,6 +379,18 @@ Catch
 
 End
 
+'' True when the file of a pipe we have open was removed: nobody reads what we write into it
+Private Sub PipeRemoved(hPipe As File) As Boolean
+
+    Dim pInfo As Pointer = Alloc(256)
+    Dim bRemoved As Boolean
+
+    If fstat(hPipe.Handle, pInfo) = 0 Then bRemoved = Long@(pInfo + LinksOffset) = 0
+    Free(pInfo)
+    Return bRemoved
+
+End
+
 '' Tell process Pid that a change is on its queue. False when the process is gone. The write end of each pipe stays
 '' open: a variable written in a loop signals at every write, opening the pipe each time made it 50 times slower
 Private Sub NotifyPid(Pid As Integer) As Boolean
@@ -374,6 +398,11 @@ Private Sub NotifyPid(Pid As Integer) As Boolean
     Dim sKey As String = CStr(Pid)
     Dim hPipe As File = $cPipes[sKey]
 
+    If hPipe <> Null And If PipeRemoved(hPipe) Then             ' it stopped waiting and may wait again, by a new pipe
+        Try Close hPipe
+        $cPipes.Remove(sKey)
+        hPipe = Null
+    Endif
     If hPipe = Null Then
         If Not Exist(NotifyPipePrefix & sKey) Then
             If Exist("/proc/" & sKey) Then Return True           ' alive, no pipe open now. Open Pipe would make one

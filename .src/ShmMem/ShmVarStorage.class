@@ -267,7 +267,8 @@ End
 '' data, the entries of a list and their values too. The values must be locked: then no block is freed meanwhile. A
 '' list or array being changed just now may have an address that is no block (any more): that one is passed over.
 '' Seen has the lists, arrays and values counted already, one that is in itself is counted once
-Public Sub _BytesAt(VirtAddress As Pointer, Optional Seen As Long[]) As Long
+'' Owners, for Blocks(): each block's address gets the name Owner there, unless it has one
+Public Sub _BytesAt(VirtAddress As Pointer, Optional Seen As Long[], Owners As Collection, Owner As String) As Long
 
     Dim hBlock As AllocHeader
     Dim hVar As DPointer
@@ -281,10 +282,11 @@ Public Sub _BytesAt(VirtAddress As Pointer, Optional Seen As Long[]) As Long
     hBlock = varmem.AllocPtr(VirtAddress)
     If hBlock.Type = FreeBlock Then Return 0
     iBytes = hBlock.Length
+    If Owners <> Null Then _SetOwner(Owners, VirtAddress, Owner)
 
     If hBlock.Type = gb.String Or If hBlock.Type = gb.Object Then
         hVar = RealAddress(VirtAddress)
-        Return iBytes + _BytesAt(hVar.Value, Seen)
+        Return iBytes + _BytesAt(hVar.Value, Seen, Owners, Owner)
     Endif
     If Not UserClasses.Exist(CStr(hBlock.Type)) Then Return iBytes                 ' plain data
 
@@ -295,35 +297,105 @@ Public Sub _BytesAt(VirtAddress As Pointer, Optional Seen As Long[]) As Long
     Select Case hBlock.Type
         Case ShmArray.cShmArray
             hArray = RealAddress(VirtAddress)
-            iBytes += _BytesAt(hArray.Sema, Seen)
+            iBytes += _BytesAt(hArray.Sema, Seen, Owners, Owner)
             If Not _IsBlock(hArray.DataAddress) Then Return iBytes
             hBlock = varmem.AllocPtr(hArray.DataAddress)
             iBytes += hBlock.Length
+            If Owners <> Null Then _SetOwner(Owners, hArray.DataAddress, Owner)
             iLeft = Min(CLong(hArray.Count), (hBlock.Length - SizeOf(AllocHeader)) \ SizeOf(gb.Pointer))
             pSlots = RealDataAddress(hArray.DataAddress)
             For i = 0 To iLeft - 1
                 pItem = Pointer@(pSlots + i * SizeOf(gb.Pointer))
-                If pItem <> 0 Then iBytes += _BytesAt(pItem, Seen)
+                If pItem <> 0 Then iBytes += _BytesAt(pItem, Seen, Owners, Owner)
             Next
 
         Case ShmValue.cShmValue
             hValue = RealAddress(VirtAddress)
-            iBytes += _BytesAt(hValue.DataAddress, Seen)
+            iBytes += _BytesAt(hValue.DataAddress, Seen, Owners, Owner)
 
         Case Else                                                                  ' a list or queue: Value is its number of entries
             hList = RealAddress(VirtAddress)
-            iBytes += _BytesAt(hList.Sema, Seen)
+            iBytes += _BytesAt(hList.Sema, Seen, Owners, Owner)
             iLeft = hList.Value
             pItem = hList.Next
             While iLeft > 0
                 If Not _IsBlock(pItem) Then Break
                 hList = RealAddress(pItem)
-                iBytes += hList.Length + _BytesAt(hList.Value, Seen)
+                If Owners <> Null Then _SetOwner(Owners, pItem, Owner)
+                iBytes += hList.Length + _BytesAt(hList.Value, Seen, Owners, Owner)
                 pItem = hList.Next
                 Dec iLeft
             Wend
     End Select
     Return iBytes
+
+End
+
+Private Sub _SetOwner(Owners As Collection, VirtAddress As Pointer, Owner As String)
+
+    Dim sKey As String = CStr(CLong(VirtAddress))
+
+    If Not Owners.Exist(sKey) Then Owners[sKey] = Owner
+
+End
+
+'' Every block in the order they lie in the memory, see ShmMem.Blocks(). Owners has the variable of each address. The
+'' values must be locked. What no variable has may belong to an object without a name. The tags are read from the blocks: an object for a list would count as a user of it
+Public Sub _BlockList(Owners As Collection) As ShmBlockInfo[]
+
+    Dim aBlocks As New ShmBlockInfo[]
+    Dim hInfo As ShmBlockInfo
+    Dim hBlock As AllocHeader
+    Dim hList As dList
+    Dim hArray As dArray
+    Dim hValue As dValue
+    Dim pBlock As Pointer = varmem.ManagedInfo.StartOfMem
+    Dim iBlocks As Long = varmem.ManagedInfo.BlockCount
+    Dim cNameless As New Collection
+    Dim sKey As String
+
+    While aBlocks.Count < iBlocks
+        If Not _IsBlock(pBlock) Then Break
+        hBlock = varmem.AllocPtr(pBlock)
+        If hBlock.Length <= 0 Then Break
+        hInfo = New ShmBlockInfo
+        hInfo.Address = CLong(pBlock)
+        hInfo.Length = hBlock.Length
+        hInfo.Type = hBlock.Type
+        If UserClasses.Exist(CStr(hBlock.Type)) Then
+            hInfo.TypeName = UserClasses[CStr(hBlock.Type)]
+        Else If hBlock.Type >= FreeBlock And If hBlock.Type <= ObjData Then
+            hInfo.TypeName = Replace(DataTypes[hBlock.Type + 1], "*", "")
+        Else
+            hInfo.TypeName = "Type " & CStr(hBlock.Type)                       ' a class of another program
+        Endif
+        Select Case hBlock.Type
+            Case ShmArray.cShmArray
+                hArray = RealAddress(pBlock)
+                hInfo.Tag = hArray.Tag.ToString()
+            Case ShmValue.cShmValue
+                hValue = RealAddress(pBlock)
+                hInfo.Tag = hValue.Tag.ToString()
+            Case ShmList.cShmList To ShmQueue.cShmQueueEntry                    ' the lists and queues, and their entries
+                hList = RealAddress(pBlock)
+                hInfo.Tag = hList.Tag.ToString()
+        End Select
+        sKey = CStr(hInfo.Address)
+        hInfo.Variable = Owners[sKey]
+        aBlocks.Add(hInfo)
+        If Not Owners.Exist(sKey) Then
+            Select Case hBlock.Type
+                Case ShmArray.cShmArray, ShmValue.cShmValue, ShmList.cShmList, ShmFiFo.cShmFiFo, ShmFiLo.cShmFiLo, ShmQueue.cShmQueue
+                    _BytesAt(pBlock, Null, cNameless, sKey)
+            End Select
+        Endif
+        pBlock += hBlock.Length
+    Wend
+    For Each hInfo In aBlocks
+        sKey = CStr(hInfo.Address)
+        If Not Owners.Exist(sKey) And If cNameless.Exist(sKey) Then hInfo.PartOf = CLong(cNameless[sKey])
+    Next
+    Return aBlocks
 
 End
 

@@ -891,7 +891,7 @@ File[11]=".src/Examples/vTestApps/Shared Memory Images/LoadAndSaveImage.module:0
 File[12]=".src/Examples/vTestApps/NameSpaces/NameSpaceExample.module:4.37"
 File[13]=".src/Examples/vTestApps/NameSpaces/NameSpaceWorker.class:5.25"
 File[14]=".src/ShmMem/ShmSymbolTable.class:0.349"
-File[15]="VERSION:5.0"
+File[15]="VERSION:7.0"
 
 [Package]
 Dir="~/Projects/Distribution/ShmMem/"

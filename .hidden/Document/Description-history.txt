@@ -1,0 +1,49 @@
+The project's description until version 2.4.4 (its history; newer changes are in .hidden/CHANGELOG)
+
+A lot of work on crashes and bugs, a lot of cleanup on the examples. uses 3.21 as a base. documentation is very much cleaned up. The wiki has more detailed descriptions of function.
+
+This provides an interface to the Linux Shared memory functions. Allowing the creation and sharing of shared memory segments across any number of local applications or tasks. Added A gambas script to graphically monitor the Shared Memory.
+Oct 8 2026 fixed error found during 2 pass compiler, updated exec binary code to actually work again
+
+Updated to remove waits in semi handling
+Updated  both C and asm builds in template directory for Thread Demo
+New  Added WaitComplete and NoWait interface to threads started
+New optimized execution and samples
+NEW - added a c example of building an executable thread, includes build script
+New - added more detailed examples using executable segments
+New - Added support for executable shared memory segments added
+             ability to load x86 or arm code blocks and execute
+             this allows the application to directly generate JIT raw code and
+             jump to it as a thread on current application. The call to execute
+             waits for the threads completion before continuing.
+New - Allow Gambas native values to be saved as ShmMem Symbols 
+             for loading into an image.
+Updated Export and import to allow for any type of array content
+Bug fix - validate memory before operation.
+Added Close method then must now be called before application exits, fixes circular refrence and unrelease blocks
+Oops, changed back to a library, had to debug as a component
+Added _read _write serialization for shm datatypes
+Bug fix for each with symbols..
+More bug fixes, updateded web address to go to wiki, online information for shmmem
+Added class ShmValue to create a single value in shared memory
+Updated Automatically convert Gambas Native arrays to ShmArrays in shared memory. Performace...
+Extended Array, with toCvs FromCvs, import, export, redim, and copy
+Updated Buf fixes, lists and Arrays
+Updated to add static arrays of variant values max 10 dimensions.
+Updated such that array,list ans queues can be access by tag name.
+Updated to by default use locks for all lists/queues. Lock are localized to the specific list or queue being changed.
+To do this it implements  an interface which allows any valid gambas object or variable to be directly stored or accessed via the interface
+
+example::
+Public Sub Main()
+MyShm = new ShmMem
+
+With MyShm
+
+ !a = "this"
+ !b = 1
+
+print !a, !b
+
+end with
+end

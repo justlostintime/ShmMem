@@ -1,0 +1,33 @@
+' Gambas class file
+
+' An object that waits for changes, for NewESegmentList: several objects of one class
+
+Private $sName As String
+Private $sSeen As String
+
+Public Sub _new(sName As String)
+
+    $sName = sName
+
+End
+
+Public Sub Changed(Name As String, Value As Variant, TimedOut As Boolean)
+
+    $sSeen &= $sName & ":" & Name & " "
+
+End
+
+Public Sub Other(Name As String, Value As Variant, TimedOut As Boolean)
+
+    $sSeen &= $sName & ".other:" & Name & " "
+
+End
+
+Public Sub Seen() As String
+
+    Dim sSeen As String = $sSeen
+
+    $sSeen = ""
+    Return sSeen
+
+End

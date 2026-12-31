@@ -1,0 +1,30 @@
+' Gambas class file
+
+' Author Westwood JustLostintime
+'Released Under:
+'  GNU GENERAL Public LICENSE
+'  Version 2, June 1991, or (at your option) any later version
+'  See project license file.
+
+Export
+
+'' One block of a memory, ShmMem.Blocks() makes them: what the block was when it was asked, a copy. Nothing of it is
+'' in the shared memory, it keeps no list or array in use
+
+Public Address As Long                                  '' where the block starts in the memory, its virtual address
+Public Length As Long                                   '' bytes, its header included
+Public Type As Integer                                  '' the number of its type, -1 when it is free
+Public TypeName As String                               '' Free, Integer, StringData, ShmList, ShmListEntry, ShmArray ...
+Public Tag As String                                    '' of a list, queue, array or ShmValue and of an entry in a list
+Public Variable As String                               '' the first variable it belongs to, "" when there is none. The
+                                                        '' names that start with # are those of the library itself
+Public PartOf As Long                                   '' without a Variable: the address of the list, queue, array or
+                                                        '' ShmValue without a name that it belongs to, that one's own
+                                                        '' for the object itself. 0 when it is of none
+Property Read IsFree As Boolean                         '' True for a block that nothing uses
+
+Private Function IsFree_Read() As Boolean
+
+    Return Type = -1
+
+End

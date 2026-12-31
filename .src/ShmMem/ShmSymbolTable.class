@@ -711,6 +711,37 @@ Public Sub BytesOfVar(SymName As String) As Long
 
 End
 
+'' All blocks of the memory, see ShmMem.Blocks()
+Public Sub BlockList() As ShmBlockInfo[]
+
+    Dim aBlocks As ShmBlockInfo[]
+    Dim sError As String
+
+    VarMem.Lock()                                                ' no block comes or goes meanwhile
+    Try aBlocks = LockedBlockList()
+    If Error Then sError = Error.Text
+    VarMem.Unlock()
+    If sError Then Error.Raise(sError)
+    Return aBlocks
+
+End
+
+Private Sub LockedBlockList() As ShmBlockInfo[]
+
+    Dim cOwners As New Collection
+    Dim i As Long
+
+    For i = 0 To SymInfo.Count - 1
+        If Not SymMem.Table[i].Used Then Continue
+        If SymMem.Table[i].Address > 0 Then VarMem._BytesAt(SymMem.Table[i].Address, Null, cOwners, SymMem.Table[i].Name.ToString())
+    Next
+    For i = 0 To SymInfo.Count - 1                               ' who waits for a variable: a list of the library's
+        If SymMem.Table[i].NotifyBlock <> 0 Then VarMem._BytesAt(SymMem.Table[i].NotifyBlock, Null, cOwners, "#notify")
+    Next
+    Return VarMem._BlockList(cOwners)
+
+End
+
 Private Sub Describe(SymName As String, bBytes As Boolean) As Variant
 
     Dim index, pValue As Pointer
@@ -813,24 +844,18 @@ End
 Public Sub NotifyOnAny(Enabled As Boolean, NotifyObject As Object, Optional FuncName As String = "", Prefix As String = "") As Boolean
 
     If FuncName = "" Then funcName = "OnAny_change"
-    Dim Tag As String = "OnAny_PID{" & Application.id & "}"
+    Dim bDone As Boolean
 
     If Enabled Then
 
-        Try Notify("#onany", NotifyObject, FuncName, 0, Tag, Prefix)
-        If Error Then
-            Return False
-        Else
-            Inc SymInfo.NotifyOnAny
-        Endif
+        Try bDone = Notify("#onany", NotifyObject, FuncName, 0, "", Prefix)
+        If Error Then Return False
+        If bDone Then Inc SymInfo.NotifyOnAny                    ' one more, not the same asked again
 
-    Else If SymInfo.NotifyOnAny > 0 Then
-        Try NotifyStop("#onany", NotifyObject, FuncName, Tag)
-        If Error Then
-            Return False
-        Else
-            Dec SymInfo.NotifyOnAny
-        Endif
+    Else
+        Try bDone = NotifyStop("#onany", NotifyObject, FuncName)
+        If Error Or If Not bDone Then Return False              ' not asked for by this object and function
+        If SymInfo.NotifyOnAny > 0 Then Dec SymInfo.NotifyOnAny
     Endif
     Return True
 
@@ -841,24 +866,18 @@ End
 Public Sub NotifyOnNew(Enabled As Boolean, NotifyObject As Object, Optional FuncName As String = "", Prefix As String = "") As Boolean
 
     If FuncName = "" Then funcName = "OnNew_Created"
-    Dim Tag As String = "OnNew_PID{" & Application.id & "}"
+    Dim bDone As Boolean
 
     If Enabled Then
 
-        Try Notify("#onnew", NotifyObject, FuncName, 0, Tag, Prefix)
-        If Error Then
-            Return False
-        Else
-            Inc SymInfo.NotifyOnNew
-        Endif
+        Try bDone = Notify("#onnew", NotifyObject, FuncName, 0, "", Prefix)
+        If Error Then Return False
+        If bDone Then Inc SymInfo.NotifyOnNew                    ' one more, not the same asked again
 
-    Else If SymInfo.NotifyOnNew > 0 Then
-        Try NotifyStop("#onnew", NotifyObject, FuncName, Tag)
-        If Error Then
-            Return False
-        Else
-            Dec SymInfo.NotifyOnNew
-        Endif
+    Else
+        Try bDone = NotifyStop("#onnew", NotifyObject, FuncName)
+        If Error Or If Not bDone Then Return False              ' not asked for by this object and function
+        If SymInfo.NotifyOnNew > 0 Then Dec SymInfo.NotifyOnNew
     Endif
     Return True
 
@@ -869,24 +888,18 @@ End
 Public Sub NotifyOnRemove(Enabled As Boolean, NotifyObject As Object, Optional FuncName As String = "", Prefix As String = "") As Boolean
 
     If FuncName = "" Then funcName = "OnRemove_Removed"
-    Dim Tag As String = "OnDel_PID{" & Application.id & "}"
+    Dim bDone As Boolean
 
     If Enabled Then
 
-        Try Notify("#onremove", NotifyObject, FuncName, 0, Tag, Prefix)
-        If Error Then
-            Return False
-        Else
-            Inc SymInfo.NotifyOnDelete
-        Endif
+        Try bDone = Notify("#onremove", NotifyObject, FuncName, 0, "", Prefix)
+        If Error Then Return False
+        If bDone Then Inc SymInfo.NotifyOnDelete                    ' one more, not the same asked again
 
-    Else If SymInfo.NotifyOnDelete > 0 Then
-        Try NotifyStop("#onremove", NotifyObject, FuncName, Tag)
-        If Error Then
-            Return False
-        Else
-            Dec SymInfo.NotifyOndelete
-        Endif
+    Else
+        Try bDone = NotifyStop("#onremove", NotifyObject, FuncName)
+        If Error Or If Not bDone Then Return False              ' not asked for by this object and function
+        If SymInfo.NotifyOnDelete > 0 Then Dec SymInfo.NotifyOnDelete
     Endif
     Return True
 
@@ -894,7 +907,8 @@ End
 
 '' create a notification request for the specified symbol
 '' Prefix is put before the symbol name given to the notify function, the namespace path it was asked with
-Public Sub Notify(SymName As String, CallBack As Object, Optional FuncName As String = "", Timeout As Long = 0, Tag As String = "", Prefix As String = "")
+'' True when it is one more, False when the same (object, function and tag) was asked for already
+Public Sub Notify(SymName As String, CallBack As Object, Optional FuncName As String = "", Timeout As Long = 0, Tag As String = "", Prefix As String = "") As Boolean
 
     Dim ObjClass As Class = Null
     Dim SymbolIndex As Variant
@@ -916,15 +930,15 @@ Public Sub Notify(SymName As String, CallBack As Object, Optional FuncName As St
     objClass = GetObjectClass(CallBack)
 
     If ObjClass.Exist(FuncName) Then
-        NotifyVars.Notify(SymMem.Table[SymbolIndex], CallBack, FuncName, Timeout, Tag, Prefix)
+        Return NotifyVars.Notify(SymMem.Table[SymbolIndex], CallBack, FuncName, Timeout, Tag, Prefix)
     Else
         Error.Raise("Unknown Function Name " & FuncName)
     Endif
 
 End
 
-'' Stop notifications for the specified symbol
-Public Sub NotifyStop(SymName As String, CallObject As Object, Optional CallFunc As String = "", tag As String = "")
+'' Stop notifications for the specified symbol: the request with this object, function and tag. False when there is none
+Public Sub NotifyStop(SymName As String, CallObject As Object, Optional CallFunc As String = "", tag As String = "") As Boolean
 
     Dim SymbolIndex As Variant
 
@@ -940,9 +954,9 @@ Public Sub NotifyStop(SymName As String, CallObject As Object, Optional CallFunc
         Endif
     Endif
 
-    If CallFunc = "" Then Callfunc = SymName & "_Changed"
+    If CallFunc = "" And If tag = "" Then Callfunc = SymName & "_Changed"
 
-    NotifyVars.NotifyStop(SymMem.Table[SymbolIndex], CallObject, CallFunc, tag)
+    Return NotifyVars.NotifyStop(SymMem.Table[SymbolIndex], CallObject, CallFunc, tag)
 
 End
 

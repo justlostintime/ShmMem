@@ -68,8 +68,12 @@ Property Read Name As String Use $Name = ""                                     
 Property Read NameSpaceList As String[]                                            '' The names of the namespaces of this segment
 Property Read Created As Boolean                                                   '' True when this object made the segment, False when it opened an existing one
 Property Read Users As Integer                                                     '' The number of processes that have the segment open, 0 for an unnamed one
+Property Read IsWatcher As Boolean                                                 '' True when this object only watches the segment, see OpenWatcher
 Property NameSpaceImages As Boolean Use $bNameSpaceImages = False                  '' Namespaces keep an image <DefaultDirectory>/<name>.image, see NameSpaceImage
 Property Read ImageError As String Use $sImageError = ""                           '' Why the ImageFile given to _new could not be loaded, "" when it was
+Private $bWatcher As Boolean = False                                               '' opened by OpenWatcher
+Private $aOnClose As New Variant[]                                                 '' who NotifyOnClose tells: [object, function, the name it is given]
+Private $iOnClosePid As Integer                                                    '' the process that asked, a forked Task starts with none
 
 
 '' We need to determine if the object is a class=module or object=class instantiated object
@@ -137,6 +141,16 @@ Static Public Sub ObserveStop(NotifyObject As Object)
 
 End
 
+'' Open the named segment Name to watch it: we are not counted in Users and never remove it, so it goes when its last
+'' user closes it (NotifyOnClose tells). An error when there is none, or nobody uses it. Its variables, Notify and the
+'' NotifyOn... calls work as always, its namespaces are opened to be watched too. Close() when done
+Static Public Sub OpenWatcher(MemName As String) As ShmMem
+
+    If MemName = "" Or If Not Exist("/dev/shm" &/ MemName & "_Data") Then Error.Raise("There is no memory " & Quote(MemName) & " to watch")
+    Return New ShmMem(VarMemDefault, MemName, MaxSymbolsDefault, TimeOutDefault, False, ShmMemBlock.DefaultPermissions, True, "", True)
+
+End
+
 '' Remove the Shared memory segment  by force
 '' When this program has it open, that object is taken off the list of open segments: the name can be made again. Closing
 '' the object later only unmaps it, it must not remove a new segment of that name
@@ -192,13 +206,19 @@ End
 '' AttachOnly: open the named segment MemName only when it exists, never create it. Its sizes are the ones it was made with
 '' ImageFile: when this makes the named segment, the image is loaded before any other process can use the segment.
 '' A segment that exists already is opened as it is. A load error is kept in ImageError, the segment stays usable
-Public Sub _new(Optional VarMemLength As Variant = VarMemDefault, MemName As String = "", MaxSymbols As Integer = MaxSymbolsDefault, LockTimeOut As Float = TimeOutDefault, isExecutable As Boolean = False, setPermissions As Integer = ShmMemBlock.DefaultPermissions, AttachOnly As Boolean = False, ImageFile As String = "")
+'' AsWatcher: see OpenWatcher
+Public Sub _new(Optional VarMemLength As Variant = VarMemDefault, MemName As String = "", MaxSymbols As Integer = MaxSymbolsDefault, LockTimeOut As Float = TimeOutDefault, isExecutable As Boolean = False, setPermissions As Integer = ShmMemBlock.DefaultPermissions, AttachOnly As Boolean = False, ImageFile As String = "", AsWatcher As Boolean = False)
 
     Dim bHeld As Boolean
 
     '  Print "Define memory block"
     $sDefaultDirectory = User.home &/ "vars"
     Local_PID = Application.Id
+    $bWatcher = AsWatcher
+    If $bWatcher Then
+        AttachOnly = True
+        ImageFile = ""
+    Endif
 
     If shmmem.PID <> Application.id Then
         ' Print "resetting Shmmem pid"
@@ -248,15 +268,22 @@ Public Sub _new(Optional VarMemLength As Variant = VarMemDefault, MemName As Str
         'Print "Create memory blocks"
         'Flush
 
-        VarStore = New ShmMemBlock(VarMemLength, VarStoreName, LockTimeOut, isExecutable, setPermissions, AttachOnly, ImageFile <> "")
+        VarStore = New ShmMemBlock(VarMemLength, VarStoreName, LockTimeOut, isExecutable, setPermissions, AttachOnly, ImageFile <> "", $bWatcher)
         bHeld = ImageFile <> "" And VarStore.Created               ' openers wait in their _new until the image is in
-        Try SymStore = New ShmMemBlock(ShmSymbolTable.TableBytes(MaxSymbols), SymStoreName, LockTimeOut, False, ShmMemBlock.DefaultPermissions, AttachOnly)
+        Try SymStore = New ShmMemBlock(ShmSymbolTable.TableBytes(MaxSymbols), SymStoreName, LockTimeOut, False, ShmMemBlock.DefaultPermissions, AttachOnly, False, $bWatcher)
         If Error Then
             Dim sError As String = Error.Text
             If bHeld Then VarStore.Release()
             VarStore._free()                                      ' not kept open: the last one out removes it
             VarStore = Null
             Error.Raise(sError)
+        Endif
+        If $bWatcher And If VarStore.Removed Or VarStore.Users <= 0 Then      ' closed between the two: they may not belong together
+            SymStore._free()
+            SymStore = Null
+            VarStore._free()
+            VarStore = Null
+            Error.Raise("Nobody uses the memory " & MemName)
         Endif
         'Print "Completed memory blocks"
         'Flush
@@ -325,6 +352,12 @@ Private Function Users_Read() As Integer
 
     If VarStore = Null Or If $Name = "" Then Return 0
     Return VarStore.Users
+
+End
+
+Private Function IsWatcher_Read() As Boolean
+
+    Return $bWatcher
 
 End
 
@@ -416,6 +449,7 @@ End
 '' Public only because each namespace is another object: use SaveNameSpaces
 Public Sub SaveNameSpaceTree(LastOnly As Boolean, aSaved As String[])
 
+    If LastOnly And If $bWatcher Then Return                         ' a watcher is never the last one to close them
     For Each seg As ShmMem In NameSpaces
         If aSaved.Exist(seg.Name, gb.IgnoreCase) Then Continue      ' a segment is reached once
         If Not LastOnly Or If seg.Users <= 1 Then
@@ -547,8 +581,9 @@ Private Sub AttachNameSpace(SegName As String) As ShmMem
     If SegName == $Name Then Error.Raise("Unknown Namespace: " & SegName & " is this segment")
     seg = OpenSegment(SegName)
     If seg = Null Then
-        Try seg = New ShmMem(VarMemDefault, SegName, MaxSymbolsDefault, TimeOutDefault, False, ShmMemBlock.DefaultPermissions, True)
+        Try seg = New ShmMem(VarMemDefault, SegName, MaxSymbolsDefault, TimeOutDefault, False, ShmMemBlock.DefaultPermissions, True, "", $bWatcher)
         If Error Then
+            If $bWatcher Then Error.Raise("Unknown Namespace: " & SegName)        ' a watcher makes none from an image
             sImage = ImageToLoad(SegName)
             If sImage = "" Then Error.Raise("Unknown Namespace: " & SegName & " (create it with NewNameSpace)")
             seg = New ShmMem(VarMemDefault, SegName, MaxSymbolsDefault, TimeOutDefault, False, ShmMemBlock.DefaultPermissions, False, sImage)
@@ -567,6 +602,11 @@ Public Sub _free()
 
     ' Check if this task owns the shared memory, the first in owns it
     If vars = Null Or If Local_PID <> Application.id Then Return
+
+    If $aOnClose.Count > 0 Then                                 ' closed by ourselves: nobody is told
+        $aOnClose.Clear()
+        ShmObserver.Remove(Me)
+    Endif
 
     Vars._free()                                                ' the symbol table first, while the segment is still valid:
     Vars = Null                                                 ' its notify queue leaves the pid lists before it is freed
@@ -973,6 +1013,17 @@ Public Sub VarBytes(SymName As String) As Long
 
 End
 
+'' All blocks of the variable memory in the order they lie there, the free ones too: address, length, type, tag, and the
+'' variable each belongs to (ShmBlockInfo). PrintAllInfo prints them. It only reads: no list or array is opened for it.
+'' The memory is walked, not the symbol table: a list or array without a variable is there too, found by its tag or
+'' address, and PartOf tells which blocks are its own. One with neither a Variable nor PartOf is used by a program at
+'' this moment or was forgotten. The memory is locked meanwhile: not for looking all the time
+Public Sub Blocks() As ShmBlockInfo[]
+
+    Return Vars.BlockList()
+
+End
+
 '' Search and return a list of variable names that match the provided pattern
 '' "a?*" lists the namespace a, the names are returned as a?name
 '' Recursive: the namespaces are listed too, as namespace?name, the pattern matches the name in its namespace
@@ -1079,7 +1130,8 @@ Public Sub WaitValueChange(SymName As String, Value As Variant, Optional Timeout
 
 End
 
-'' Get a notification whenever any variable is changed
+'' Get a notification whenever any variable is changed. Several objects and functions can ask.
+'' Enabled = False stops the one of this object and function, the others stay: False when there was none
 '' InNameSpace: in that namespace (or path "a?b") instead of this segment
 Public Sub NotifyOnAny(Enabled As Boolean, NotifyObject As Object, Optional NotifyFunction As String = "", InNameSpace As String = "") As Boolean
 
@@ -1094,7 +1146,8 @@ Public Sub NotifyOnAny(Enabled As Boolean, NotifyObject As Object, Optional Noti
 
 End
 
-'' Get a notification whenever a new symbol is created
+'' Get a notification whenever a new symbol is created. Several objects and functions can ask.
+'' Enabled = False stops the one of this object and function, the others stay: False when there was none
 '' InNameSpace: in that namespace (or path "a?b") instead of this segment
 Public Sub NotifyOnNew(Enabled As Boolean, NotifyObject As Object, Optional NotifyFunction As String = "", InNameSpace As String = "") As Boolean
 
@@ -1109,7 +1162,8 @@ Public Sub NotifyOnNew(Enabled As Boolean, NotifyObject As Object, Optional Noti
 
 End
 
-'' Get a notification whenever a symbol is removed from the symbol table
+'' Get a notification whenever a symbol is removed from the symbol table. Several objects and functions can ask.
+'' Enabled = False stops the one of this object and function, the others stay: False when there was none
 '' InNameSpace: in that namespace (or path "a?b") instead of this segment
 Public Sub NotifyOnRemove(Enabled As Boolean, NotifyObject As Object, Optional NotifyFunction As String = "", InNameSpace As String = "") As Boolean
 
@@ -1124,9 +1178,90 @@ Public Sub NotifyOnRemove(Enabled As Boolean, NotifyObject As Object, Optional N
 
 End
 
+'' Get a notification, once, when the last user of the segment closes it: NotifyFunction(Name As String), by default
+'' OnClose_Closed. It is meant for a watcher (OpenWatcher): one that is a user itself is there still, it is told only when
+'' the segment is removed by ForceDelete. The variables can still be read then; Close() ends our own side.
+'' An object can ask with several subs, each is told. Enabled = False stops one: the object and the sub must be those it
+'' was asked with, else nothing is stopped and False is returned.
+'' Returns False when it can not be asked for: no such sub, an unnamed segment, or it is closed already.
+'' A last user that was killed closes nothing: the segment stays, there is no message.
+'' InNameSpace: that namespace (or path "a?b") instead of this segment, its path is the Name given then
+Public Sub NotifyOnClose(Enabled As Boolean, NotifyObject As Object, Optional NotifyFunction As String = "", InNameSpace As String = "") As Boolean
+
+    Dim seg As ShmMem = Me
+
+    If InNameSpace <> "" Then seg = GetNameSpace(InNameSpace & "?")[0]
+    If seg = Me Then Return _OnClose(Enabled, NotifyObject, NotifyFunction, $Name)
+    Return seg._OnClose(Enabled, NotifyObject, NotifyFunction, InNameSpace)
+
+End
+
+'' Public only because each namespace is another object: use NotifyOnClose
+Public Sub _OnClose(Enabled As Boolean, NotifyObject As Object, NotifyFunction As String, GivenName As String) As Boolean
+
+    Dim i As Integer
+
+    If NotifyObject = Null Or If $Name = "" Or If VarStore = Null Then Return False
+    If NotifyFunction = "" Then NotifyFunction = "OnClose_Closed"
+    If $iOnClosePid <> Application.Id Then                           ' a forked Task: they are its parent's
+        $aOnClose = New Variant[]
+        $iOnClosePid = Application.Id
+    Endif
+
+    For i = 0 To $aOnClose.Max                                       ' a request is the object and its sub, both must match
+        If $aOnClose[i][0] = NotifyObject And If $aOnClose[i][1] == NotifyFunction Then Break
+    Next
+    If Not Enabled Then
+        If i > $aOnClose.Max Then Return False                       ' never asked for: the others stay
+        $aOnClose.Remove(i)
+        If $aOnClose.Count = 0 Then ShmObserver.Remove(Me)
+        Return True
+    Endif
+    If i <= $aOnClose.Max Then Return True                           ' asked for already: told once
+
+    If Not GetObjectClass(NotifyObject).Exist(NotifyFunction) Then Return False
+    ShmObserver.Add(Me, "_SegmentTold")
+    If _IsRemoved() Then                                             ' (looked at after the watch began: it is not missed)
+        If $aOnClose.Count = 0 Then ShmObserver.Remove(Me)
+        Return False
+    Endif
+    $aOnClose.Add([NotifyObject, NotifyFunction, GivenName])
+    Return True
+
+End
+
+'' True when the files of this segment were removed, not those of a newer one of the same name
+Private Sub _IsRemoved() As Boolean
+
+    If VarStore = Null Or If SymStore = Null Then Return True
+    Return VarStore.Removed Or SymStore.Removed
+
+End
+
+'' ShmObserver calls it when a segment was made or removed. Public only for that
+Public Sub _SegmentTold(SegName As String, Added As Boolean)
+
+    Dim aTell As Variant[]
+    Dim vEntry As Variant
+    Dim sError As String
+
+    If SegName <> $Name Or If $aOnClose.Count = 0 Then Return
+    If Not _IsRemoved() Then Return                                  ' an older one of our name
+    aTell = $aOnClose
+    $aOnClose = New Variant[]
+    ShmObserver.Remove(Me)
+    For Each vEntry In aTell                                         ' an error in one does not keep the others from being told
+        Try Object.Call(vEntry[0], vEntry[1], [vEntry[2]])
+        If Error And If Not sError Then sError = "NotifyOnClose: " & vEntry[1] & ": " & Error.Text
+    Next
+    If sError Then Error.Raise(sError)
+
+End
+
 '' Create a notification Event when ever the specified variable changes
 '' "a?b?x" watches x in the namespace a?b, the notify function gets the name as it was given here, "a?b?x".
 '' The default notify function is <name>_Changed, the name without its namespace: x_Changed
+'' Several objects, and several functions of one, can wait for the same variable. The same request again replaces the first
 Public Sub Notify(SymName As String, NotifyObject As Object, Optional NotifyFunction As String = "", Timeout As Float = 0, Tag As String = "")
 
     Dim ns As Variant[] = GetNameSpace(SymName)
@@ -1138,12 +1273,13 @@ Public Sub Notify(SymName As String, NotifyObject As Object, Optional NotifyFunc
 
 End
 
-'' Stop receiving notification for a symbol. Info must match the original notify call exactly
-Public Sub NotifyStop(SymName As String, CallObject As Object, Optional CallFunc As String = "", Optional tag As String = "")
+'' Stop receiving notification for a symbol. Info must match the original notify call exactly: the object, its function and
+'' the tag. The other requests stay. Returns False when there was none like it. With a tag the function can be left out
+Public Sub NotifyStop(SymName As String, CallObject As Object, Optional CallFunc As String = "", Optional tag As String = "") As Boolean
 
     Dim ns As Variant[] = GetNameSpace(SymName)
 
-    ns[0].Vars.NotifyStop(ns[1], CallObject, CallFunc, tag)
+    Return ns[0].Vars.NotifyStop(ns[1], CallObject, CallFunc, tag)
 
 End
 

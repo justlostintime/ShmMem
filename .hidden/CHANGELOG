@@ -1,4 +1,19 @@
 * Thu Dec 31 2026 brian <justlostintime@gmail.com> 2.4.4
+- package revision 2
+- New: ShmMem.OpenWatcher opens a named memory to watch it (Shm.Begin has it as its last argument): it is not counted in
+  Users and never removes the memory, which goes when its last user closes it. IsWatcher tells which kind an object is
+- New: NotifyOnClose, a message once when the last user closed the memory, its variables can still be read then
+- Several objects, and several functions of one, can wait for the same variable (Notify) or for new, any or removed ones
+  (NotifyOnNew, NotifyOnAny, NotifyOnRemove). Two objects of one class were taken for one, and a program had one of each
+- NotifyStop and NotifyOn...(False) stop only the request with exactly that object, function and tag, and return False
+  when there is none
+- New: Blocks(), all blocks of a memory (ShmBlockInfo: address, length, type, tag, and the variable or the object
+  without a name it belongs to). It only reads, lists and arrays that no variable has are there too
+- Fixed asking for messages again after all were stopped: none came any more
+- Fixed a request that was stopped but still told that its time was over
+- The layout of the shared memory is unchanged, programs with an older version can be watched
+
+* Thu Dec 31 2026 brian <justlostintime@gmail.com> 2.4.4
 - New properties of a ShmMem: UsedMem, FreeMem and SizeMem, the bytes used, free and in all, as sharedmem has them
 - New: VarType and VarBytes, a variable's type and the bytes it takes, without reading its value
 - New: ShmMem.Segments, the names of all named memories of the user that exist, without opening them

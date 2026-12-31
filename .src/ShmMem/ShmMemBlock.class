@@ -78,7 +78,12 @@ Property Read address As Pointer                                   '' address of
 Property Debug As Boolean Use $bDebug = False      '' Turn on or off debug messages
 Property Signature As String Use $Signature               ''  the unique signature for this class
 Property Read Created As Boolean                                    '' True when this process made the block, False when it opened an existing one
-Property Read Users As Integer                                        '' The number of processes that have the block open (InUseCounter)
+Property Read Users As Integer                                        '' The number of processes that have the block open (InUseCounter), watchers are not counted
+Property Read Removed As Boolean                                      '' True when a named block we have open was removed: its last user closed it. We can still read it
+Public Watcher As Boolean = False                                     '' True when we only watch the block: not counted in Users, we never remove it
+
+Private Extern fstat(iFile As Integer, pInfo As Pointer) As Integer In "libc:6"
+Private Const LinksOffset As Integer = 16                             '' st_nlink in the struct stat (x86_64): 0 once the file is removed
 
 '' P print all information regarding the shared memory segment
 Public Sub _print()
@@ -107,12 +112,15 @@ End
 '' AttachOnly: open a named block that already exists, never create it. Its length is the length it was made with
 '' HoldNew: when this process makes the block, it keeps the lock of the block. Processes opening it wait in _new until
 '' the creator has filled it and called Release
-Public Sub _new(Optional SharedLength As Long = DefaultLength, SharedName As String = "", WaitTimeout As Float = 2.1, isExecutable As Boolean = False, Permissions As Integer = DefaultPermissions, AttachOnly As Boolean = False, HoldNew As Boolean = False)
+'' AsWatcher: open a named block somebody uses, without being counted: it goes when its last user closes it
+Public Sub _new(Optional SharedLength As Long = DefaultLength, SharedName As String = "", WaitTimeout As Float = 2.1, isExecutable As Boolean = False, Permissions As Integer = DefaultPermissions, AttachOnly As Boolean = False, HoldNew As Boolean = False, AsWatcher As Boolean = False)
 
     ' $bDebug = True
 
     MemoryLength = SharedLength + SizeOf(MemBlockHeader)
     Name = SharedName
+    Watcher = AsWatcher
+    If Watcher Then AttachOnly = True
 
     If SharedName = "" Then
         If $bDebug Then Print Object.Class(Me).Name;; " Map unnamed segment"
@@ -169,12 +177,16 @@ Public Sub _new(Optional SharedLength As Long = DefaultLength, SharedName As Str
         While BlockInfo.InUseCounter <= 0 And Timer - fReady < 1.0  ' its creator may be setting it up now
             Wait 0.001
         Wend
+        If Watcher And If BlockInfo.InUseCounter <= 0 Then      ' its last user closed it, or one that died left it: leave it as it is
+            _free()
+            Error.Raise("Nobody uses the memory " & Name)
+        Endif
         If BlockInfo.InUseCounter <= 0 Then                     ' nobody uses it: left by a creator that died, make the lock again
             If Not ShmLock.Init(SemLock) Then Error.Raise("Failed to create Lock for :" & Name & " : " & ShmLock.LastError)
             BlockInfo.InUseCounter = 0
         Endif
         Exclusive()                                             ' never made again while somebody may hold it
-        Inc BlockInfo.InUseCounter
+        If Not Watcher Then Inc BlockInfo.InUseCounter
         MemoryBlockSize = BlockInfo.MemoryBlockSize
         DataAddress = SemLock + BlockInfo.DataAddress
         DataLength = BlockInfo.DataLength
@@ -207,6 +219,19 @@ Private Function Users_Read() As Integer
 
 End
 
+Private Function Removed_Read() As Boolean
+
+    Dim pInfo As Pointer
+    Dim bRemoved As Boolean
+
+    If BlockInfo = Null Or If Name = "" Then Return False
+    pInfo = Alloc(256)
+    If fstat(MemoryHandle, pInfo) = 0 Then bRemoved = Long@(pInfo + LinksOffset) = 0
+    Free(pInfo)
+    Return bRemoved
+
+End
+
 '' free when reference counter is 0
 Public Sub _free()
 
@@ -214,7 +239,7 @@ Public Sub _free()
         If name <> "" Then
             'Debug "Del named block";; Name
             Dim bLast As Boolean
-            If MyAppId = Application.Id Then                    ' a forked Task did not count itself in, it does not count itself out
+            If MyAppId = Application.Id And If Not Watcher Then ' a watcher was not counted in, and a forked Task did not count itself in, it does not count itself out
                 Try Exclusive()
                 Dec BlockInfo.InUseCounter
                 bLast = BlockInfo.InUseCounter <= 0

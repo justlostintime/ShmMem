@@ -25,10 +25,11 @@ Static Property Read Key As String                                  '' The name 
 '' Open the named segment Name, or make it when it does not exist, "" makes an unnamed segment.
 '' ImageFile is loaded when this makes the segment. AttachOnly raises an error when the segment does not exist.
 '' The namespaces keep their images in Directory (NameSpaceImages is on). Returns the segment, also in Shm.Mem
-Static Public Sub Begin(Optional Name As String = "", MemLength As Long = 20000000, MaxSymbols As Integer = 8000, ImageFile As String = "", AttachOnly As Boolean = False, Directory As String = User.Home &/ "vars") As ShmMem
+'' Watcher: open a segment that is in use only to watch it, see ShmMem.OpenWatcher
+Static Public Sub Begin(Optional Name As String = "", MemLength As Long = 20000000, MaxSymbols As Integer = 8000, ImageFile As String = "", AttachOnly As Boolean = False, Directory As String = User.Home &/ "vars", Watcher As Boolean = False) As ShmMem
 
     If Mem <> Null Then Error.Raise("Shm.Begin: a segment is open already: " & Mem.Name)
-    Mem = New ShmMem(MemLength, Name, MaxSymbols, 0.1, False, ShmMemBlock.DefaultPermissions, AttachOnly, ImageFile)
+    Mem = New ShmMem(MemLength, Name, MaxSymbols, 0.1, False, ShmMemBlock.DefaultPermissions, AttachOnly, ImageFile, Watcher)
     Mem.DefaultDirectory = Directory
     Mem.NameSpaceImages = True
     Return Mem
@@ -161,10 +162,10 @@ Static Public Sub Notify(SymName As String, NotifyObject As Object, Optional Not
 
 End
 
-Static Public Sub NotifyStop(SymName As String, NotifyObject As Object, Optional NotifyFunction As String = "", Tag As String = "")
+Static Public Sub NotifyStop(SymName As String, NotifyObject As Object, Optional NotifyFunction As String = "", Tag As String = "") As Boolean
 
     Check()
-    Mem.NotifyStop(SymName, NotifyObject, NotifyFunction, Tag)
+    Return Mem.NotifyStop(SymName, NotifyObject, NotifyFunction, Tag)
 
 End
 
@@ -186,6 +187,13 @@ Static Public Sub NotifyOnRemove(Enabled As Boolean, NotifyObject As Object, Opt
 
     Check()
     Return Mem.NotifyOnRemove(Enabled, NotifyObject, NotifyFunction, InNameSpace)
+
+End
+
+Static Public Sub NotifyOnClose(Enabled As Boolean, NotifyObject As Object, Optional NotifyFunction As String = "", InNameSpace As String = "") As Boolean
+
+    Check()
+    Return Mem.NotifyOnClose(Enabled, NotifyObject, NotifyFunction, InNameSpace)
 
 End
 

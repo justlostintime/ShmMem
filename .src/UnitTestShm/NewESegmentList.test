@@ -610,3 +610,389 @@ Public Sub mMaxSymbols()
     Next
 
 End
+
+Private $aClosed As New String[]                                  ' what NotifyOnClose told us
+
+Public Sub _Closed(Name As String)
+
+    $aClosed.Add(Name)
+
+End
+
+Public Sub _ClosedToo(Name As String)
+
+    $aClosed.Add(Name & "(too)")
+
+End
+
+Private Sub ClosedNow() As String
+
+    Dim sTold As String
+
+    Wait 0.1
+    sTold = $aClosed.Join(" ")
+    $aClosed.Clear()
+    Return sTold
+
+End
+
+'' The user of a memory in another object, a watcher in this one (the list of open ones has the newer of a name)
+Public Sub nWatcher()
+
+    Dim a, w, w2 As ShmMem
+
+    Clean()
+    Try w = ShmMem.OpenWatcher("shmtla")
+    Assert.Error("nothing to watch: an error")
+    Assert.NotOk(Exist("/dev/shm/shmtla_Data"), "and none is made")
+
+    a = New ShmMem(100000, "shmtla", 50)
+    a["x"] = "seen"
+    w = ShmMem.OpenWatcher("shmtla")
+    Assert.Ok(w.IsWatcher And Not a.IsWatcher, "one is a watcher")
+    Assert.Equals(a.Users, 1, "it is not counted")
+    Assert.Equals(w.Users, 1, "it sees the one user")
+    Assert.Equals(w["x"], "seen", "it reads the variables")
+    Assert.Equals(w.UsedMem, a.UsedMem, "and the bytes used")
+    w.Close()
+    Assert.Equals(a.Users, 1, "nor when it closes")
+    Assert.Ok(Exist("/dev/shm/shmtla_Data") And Exist("/dev/shm/shmtla_Symbols"), "its closing removes nothing")
+    Assert.Equals(a["x"], "seen", "the user goes on")
+
+    w = ShmMem.OpenWatcher("shmtla")
+    Assert.Ok(w.NotifyOnClose(True, Me, "_Closed"), "it can be told when it closes")
+    Assert.NotOk(w.NotifyOnClose(True, ShmLock, "NoSuchSub"), "not by a sub that is not there")
+    Assert.Equals(ClosedNow(), "", "nothing yet")
+    a.Close()
+    Assert.NotOk(Exist("/dev/shm/shmtla_Data") Or Exist("/dev/shm/shmtla_Symbols"), "the last user removes it although it is watched")
+    Assert.Equals(ClosedNow(), "shmtla", "told once")
+    Assert.Equals(w["x"], "seen", "its variables can still be read")
+    Assert.NotOk(w.NotifyOnClose(True, Me, "_Closed"), "too late to ask")
+
+    a = New ShmMem(100000, "shmtla", 50)
+    Assert.NotOk(a.Exist("x"), "a new one of the same name is another memory")
+    w2 = ShmMem.OpenWatcher("shmtla")
+    Assert.Ok(w2.NotifyOnClose(True, Me, "_Closed"), "watched too")
+    w.Close()
+    Assert.Ok(Exist("/dev/shm/shmtla_Data"), "closing the old watcher leaves the new memory")
+    Assert.Equals(ClosedNow(), "", "and tells nothing")
+    Assert.Ok(w2.NotifyOnClose(False, Me, "_Closed"), "stopped")
+    a.Close()
+    Assert.Equals(ClosedNow(), "", "not told after it was stopped")
+    w2.Close()
+
+End
+
+'' A memory whose files are left by a program that died: a watcher leaves it as it is
+Public Sub oWatcherOfNobody()
+
+    Dim a, w As ShmMem
+
+    Clean()
+    a = New ShmMem(100000, "shmtlb", 50)
+    a["x"] = 5
+    a.VarStore.BlockInfo.InUseCounter = 0
+    Try w = ShmMem.OpenWatcher("shmtlb")
+    Assert.Error("nobody uses it: an error")
+    Assert.Ok(Exist("/dev/shm/shmtlb_Data") And Exist("/dev/shm/shmtlb_Symbols"), "it is left as it is")
+    a.VarStore.BlockInfo.InUseCounter = 1
+    Assert.Equals(a["x"], 5, "and can be used")
+    a.Close()
+    Assert.NotOk(Exist("/dev/shm/shmtlb_Data"), "removed by its user")
+
+End
+
+'' Namespaces of a watcher are watched too, no image is loaded or saved for them
+Public Sub pWatchedNameSpaces()
+
+    Dim a, w As ShmMem
+    Dim sDir As String = Temp$("shmtwatch")
+
+    Clean()
+    Mkdir sDir
+    a = New ShmMem(100000, "shmtla", 50)
+    a.NewNameSpace(100000, "shmtlb", 50)
+    a["shmtlb?y"] = 7
+    w = ShmMem.OpenWatcher("shmtla")
+    w.DefaultDirectory = sDir
+    w.NameSpaceImages = True
+    File.Save(sDir &/ "shmtld.image", "not to be loaded")
+    Assert.Equals(w["shmtlb?y"], 7, "read through the watcher")
+    Assert.NotOk(w.NameSpaceExist("shmtld"), "none is made from an image")
+    Assert.NotOk(Exist("/dev/shm/shmtld_Data"), "really")
+    Assert.Equals(w.SaveNameSpaces(True).Count, 0, "none saved")
+    w.Close()
+    Assert.Equals(a["shmtlb?y"], 7, "the namespace is there still")
+    a.Close()
+    Assert.NotOk(Exist("/dev/shm/shmtlb_Data") Or Exist("/dev/shm/shmtla_Data"), "all gone with the user")
+
+End
+
+'' A request of NotifyOnClose is an object and its sub: several of an object, each stopped by itself
+Public Sub qOnCloseRequests()
+
+    Dim a, w As ShmMem
+
+    Clean()
+    a = New ShmMem(100000, "shmtla", 50)
+    w = ShmMem.OpenWatcher("shmtla")
+    Assert.NotOk(w.NotifyOnClose(False, Me, "_Closed"), "nothing asked: nothing to stop")
+    Assert.Ok(w.NotifyOnClose(True, Me, "_Closed") And w.NotifyOnClose(True, Me, "_ClosedToo"), "two subs of one object")
+    Assert.Ok(w.NotifyOnClose(True, Me, "_closed"), "the first asked again")
+    a.Close()
+    Assert.Equals(ClosedNow(), "shmtla shmtla(too)", "each told once")
+    w.Close()
+
+    a = New ShmMem(100000, "shmtla", 50)
+    w = ShmMem.OpenWatcher("shmtla")
+    w.NotifyOnClose(True, Me, "_Closed")
+    w.NotifyOnClose(True, Me, "_ClosedToo")
+    Assert.NotOk(w.NotifyOnClose(False, Me, "_Told"), "a sub it was not asked with stops nothing")
+    Assert.NotOk(w.NotifyOnClose(False, Me), "nor the default one")
+    Assert.NotOk(w.NotifyOnClose(False, a, "_Closed"), "nor another object")
+    Assert.Ok(w.NotifyOnClose(False, Me, "_Closed"), "the exact one is stopped")
+    Assert.NotOk(w.NotifyOnClose(False, Me, "_Closed"), "once")
+    a.Close()
+    Assert.Equals(ClosedNow(), "shmtla(too)", "the other one is told")
+    w.Close()
+
+End
+
+Private $sHeard As String                                         ' who was told of a change
+Private $hTold As ShmMem                                          ' the memory _Last stops its request in
+
+Public Sub _One(Name As String, Value As Variant, TimedOut As Boolean)
+
+    $sHeard &= " one:" & Name
+    If TimedOut Then $sHeard &= "(late)"
+
+End
+
+Public Sub _Two(Name As String, Value As Variant, TimedOut As Boolean)
+
+    $sHeard &= " two:" & Name
+
+End
+
+'' Stops its own request while it is told
+Public Sub _Last(Name As String, Value As Variant, TimedOut As Boolean)
+
+    $sHeard &= " last:" & Name
+    $hTold.NotifyStop(Name, Me, "_Last")
+
+End
+
+Private Sub Heard() As String
+
+    Dim sHeard As String
+
+    Wait 0.1
+    sHeard = Trim($sHeard)
+    $sHeard = ""
+    Return sHeard
+
+End
+
+'' A request is the variable, the object, its function and the tag
+Public Sub rNotifyRequests()
+
+    Dim a As ShmMem
+    Dim h1, h2 As NotifyListener
+
+    Clean()
+    a = New ShmMem(200000, "shmtla", 50)
+    a["x"] = 1
+    a["y"] = 1
+    h1 = New NotifyListener("h1")
+    h2 = New NotifyListener("h2")
+
+    Assert.NotOk(a.NotifyStop("x", Me, "_One"), "nothing asked: nothing to stop")
+    a.Notify("x", Me, "_One")
+    a.Notify("x", Me, "_Two")
+    a.Notify("x", Me, "_One")
+    a["x"] = 2
+    Assert.Equals(Heard(), "one:x two:x", "two functions of an object, the first asked again is told once")
+    Assert.NotOk(a.NotifyStop("x", Me, "_Last"), "a function that did not ask")
+    Assert.NotOk(a.NotifyStop("x", h1, "_One"), "an object that did not")
+    Assert.NotOk(a.NotifyStop("y", Me, "_One"), "a variable that was not asked for")
+    Assert.NotOk(a.NotifyStop("x", Me, "_One", "tag"), "a tag that was not given")
+    a["x"] = 3
+    Assert.Equals(Heard(), "one:x two:x", "none of these stopped anything")
+    Assert.Ok(a.NotifyStop("x", Me, "_One"), "the exact one")
+    a["x"] = 4
+    Assert.Equals(Heard(), "two:x", "the other goes on")
+    Assert.Ok(a.NotifyStop("x", Me, "_Two"), "the last one")
+
+    a.Notify("x", h1, "Changed")
+    a.Notify("x", h2, "Changed")
+    a["x"] = 5
+    Heard()
+    Assert.Equals(h1.Seen() & h2.Seen(), "h1:x h2:x ", "two objects of one class are two requests")
+    Assert.Ok(a.NotifyStop("x", h1, "Changed"), "stop the first")
+    a["x"] = 6
+    Heard()
+    Assert.Equals(h1.Seen() & h2.Seen(), "h2:x ", "the second goes on")
+    a.NotifyStop("x", h2, "Changed")
+
+    a.Notify("x", Me, "_One", 0, "red")
+    a.Notify("x", Me, "_One", 0, "blue")
+    a["x"] = 7
+    Assert.Equals(Heard(), "one:x one:x", "a tag makes them two")
+    Assert.NotOk(a.NotifyStop("x", Me, "_One"), "without its tag it is another request")
+    Assert.Ok(a.NotifyStop("x", Me, "", "red"), "the tag alone is enough")
+    Assert.Ok(a.NotifyStop("x", Me, "_One", "blue"), "the tag and the function")
+
+    a.Notify("x", Me, "_One", 100)
+    a.NotifyStop("x", Me, "_One")
+    Wait 0.2
+    Assert.Equals(Heard(), "", "one that was stopped does not time out")
+    a.Close()
+
+End
+
+'' The same for new, any and removed ones
+Public Sub sNotifyOnRequests()
+
+    Dim a As ShmMem
+    Dim h1 As NotifyListener
+
+    Clean()
+    a = New ShmMem(200000, "shmtla", 50)
+    h1 = New NotifyListener("h1")
+    a["x"] = 1
+
+    Assert.Ok(a.NotifyOnNew(True, Me, "_One") And a.NotifyOnNew(True, Me, "_Two") And a.NotifyOnNew(True, h1, "Changed"), "three ask for new ones")
+    Assert.Ok(a.NotifyOnNew(True, Me, "_One"), "one asks again")
+    Assert.Equals(a.Vars.SymInfo.NotifyOnNew, 3, "that is three")
+    a["n1"] = 1
+    Assert.Equals(Heard() & " " & h1.Seen(), "one:n1 two:n1 h1:n1 ", "all three are told once")
+    Assert.NotOk(a.NotifyOnNew(False, Me, "_Last") Or a.NotifyOnNew(False, h1, "Other"), "none like it: False")
+    Assert.Ok(a.NotifyOnNew(False, Me, "_One"), "the exact one")
+    a["n2"] = 1
+    Assert.Equals(Heard() & " " & h1.Seen(), "two:n2 h1:n2 ", "the others go on")
+    a.NotifyOnNew(False, Me, "_Two")
+    a.NotifyOnNew(False, h1, "Changed")
+    Assert.Equals(a.Vars.SymInfo.NotifyOnNew, 0, "none left")
+
+    a.NotifyOnAny(True, Me, "_One")
+    a.NotifyOnAny(True, Me, "_Two")
+    a.NotifyOnRemove(True, Me, "_Two")
+    a["x"] = 2
+    Assert.Equals(Heard(), "one:x two:x", "any change")
+    a.NotifyOnAny(False, Me, "_Two")
+    a["x"] = 3
+    Assert.Equals(Heard(), "one:x", "one stopped")
+    a.Remove("n1")
+    Assert.Equals(Heard(), "two:n1", "a removed one")
+    Assert.Ok(a.NotifyOnRemove(False, Me, "_Two") And a.NotifyOnAny(False, Me, "_One"), "stopped")
+    Assert.Equals(a.Vars.SymInfo.NotifyOnAny + a.Vars.SymInfo.NotifyOnDelete, 0, "none left")
+    a.Close()
+
+End
+
+'' All stopped after a message came, then asked again: our pipe is a new one
+Public Sub tAskAgain()
+
+    Dim a As ShmMem
+    Dim i As Integer
+
+    Clean()
+    a = New ShmMem(200000, "shmtla", 50)
+    a["x"] = 0
+    For i = 1 To 3
+        a.Notify("x", Me, "_One")
+        a["x"] = i
+        Assert.Equals(Heard(), "one:x", "told, round " & i)
+        a.NotifyStop("x", Me, "_One")
+        a["x"] = -i
+        Assert.Equals(Heard(), "", "not told when stopped, round " & i)
+    Next
+    Assert.Ok(a.NotifyOnNew(True, Me, "_One"), "asked for new ones")
+    a["n"] = 1
+    Assert.Equals(Heard(), "one:n", "and told")
+    a.NotifyOnNew(False, Me, "_One")
+
+    $hTold = a
+    a.Notify("x", Me, "_Last")
+    a["x"] = 10
+    a["x"] = 11
+    Assert.Equals(Heard(), "last:x", "a function can stop its own request, the last one there is")
+    a.Notify("x", Me, "_One")
+    a["x"] = 12
+    Assert.Equals(Heard(), "one:x", "and it works again")
+    $hTold = Null
+    a.Close()
+    Assert.Equals(Dir("/dev/shm", "shmmem-notify-" & Application.Id).Count, 0, "no pipe is left")
+
+End
+
+'' Blocks(): every byte is in one, with type, tag and variable, and looking changes nothing
+Public Sub uBlocks()
+
+    Dim a, w As ShmMem
+    Dim hList As ShmList
+    Dim hArray As ShmArray
+    Dim hQueue As ShmQueue
+    Dim hBlock As ShmBlockInfo
+    Dim aBlocks As ShmBlockInfo[]
+    Dim cTags As New Collection
+    Dim cBytes As New Collection
+    Dim iAll, iFree, iNext, iStart, iRefs As Long
+    Dim bInOrder As Boolean = True
+
+    Clean()
+    a = New ShmMem(200000, "shmtla", 50)
+    aBlocks = a.Blocks()
+    Assert.Ok(aBlocks[aBlocks.Max].IsFree And aBlocks[aBlocks.Max].TypeName = "Free", "a new memory ends with a free block")
+    For Each hBlock In aBlocks
+        If hBlock.Variable And If hBlock.Variable Not Begins "#" Then Inc iNext
+    Next
+    Assert.Equals(iNext, 0, "and its other blocks are the library's own")
+
+    a["i"] = 5
+    a["s"] = "some text"
+    hList = New ShmList(a.MyVarMem, 0, True, "my list")
+    hList.Add("first", 3, "entry tag")
+    a["l"] = hList
+    hArray = New ShmArray(a.MyVarMem, [4], "no name")
+    hArray[2] = 7
+    hQueue = New ShmQueue(a.MyVarMem, 0, True, "no name either")
+    hQueue.EnQueue("waiting", 1, "its entry")
+    iRefs = hList.RefCount
+    w = ShmMem.OpenWatcher("shmtla")
+    aBlocks = w.Blocks()
+    iStart = aBlocks[0].Address
+    iNext = iStart
+    For Each hBlock In aBlocks
+        If hBlock.Address <> iNext Then bInOrder = False
+        iNext += hBlock.Length
+        iAll += hBlock.Length
+        If hBlock.IsFree Then iFree += hBlock.Length
+        If hBlock.Tag Then cTags[hBlock.Tag] = hBlock
+        If hBlock.Variable Then
+            If Not cBytes.Exist(hBlock.Variable) Then cBytes[hBlock.Variable] = 0
+            cBytes[hBlock.Variable] += hBlock.Length
+        Endif
+    Next
+    Assert.Ok(bInOrder, "one after the other")
+    Assert.Equals(iAll, a.SizeMem, "all of the memory")
+    Assert.Equals(iFree, a.FreeMem, "the free ones")
+    Assert.Equals(cTags["my list"].TypeName & " " & cTags["my list"].Variable, "ShmList l", "a list, its tag and variable")
+    Assert.Equals(cTags["entry tag"].TypeName & " " & cTags["entry tag"].Variable, "ShmListEntry l", "its entry")
+    Assert.Equals(cTags["no name"].TypeName & "|" & cTags["no name"].Variable, "ShmArray|", "an array without a name")
+    Assert.Equals(cTags["no name"].PartOf, cTags["no name"].Address, "it is its own")
+    Assert.Equals(cTags["its entry"].PartOf, cTags["no name either"].Address, "an entry of a queue without a name")
+    Assert.Equals(cTags["its entry"].TypeName & "|" & cTags["its entry"].Variable, "ShmQueueEntry|", "it has no variable")
+    Assert.Equals(cTags["entry tag"].PartOf, 0, "nothing of it for one with a variable")
+    Assert.Equals(cBytes["i"], a.VarBytes("i"), "the blocks of an Integer")
+    Assert.Equals(cBytes["s"], a.VarBytes("s"), "of a String")
+    Assert.Equals(cBytes["l"], a.VarBytes("l"), "of a list")
+    Assert.Equals(hList.RefCount, iRefs, "looking is no use of the list")
+    Assert.Equals(a.Blocks().Count, aBlocks.Count, "and makes no block")
+    w.Close()
+    hList = Null
+    hArray = Null
+    hQueue = Null
+    a.Close()
+
+End
