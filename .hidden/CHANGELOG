@@ -1,4 +1,7 @@
 * Fri Jan 01 2027 brian <justlostintime@gmail.com> 2.4.4
+- fix to support correct install on a fedora distro
+
+* Fri Jan 01 2027 brian <justlostintime@gmail.com> 2.4.4
 - package revision 3
 - Fedora, openSUSE, Mageia: the library is installed in /usr/lib/gambas3/westwood too, where the Gambas compiler looks
   for it. Projects that use it did not compile there ("cannot find library"). The library itself is unchanged
