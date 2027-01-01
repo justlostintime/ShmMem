@@ -22,10 +22,12 @@ Run the demo by
 5) run ./demo_user1, 2 and 3
 6) enter variable change to user1 screen, see all terminals change
 
-Download an installable package, for example for Ubuntu 24.04 (all of them are in the [PPA repository](https://github.com/justlostintime/ppa)):
+The [Installation](https://github.com/justlostintime/ShmMem/wiki/Installation) page of the wiki has the steps for Linux Mint,
+Ubuntu, Debian and Fedora with apt and dnf. Or download a package, for example for Ubuntu 24.04 (all of them are in the
+[PPA repository](https://github.com/justlostintime/ppa)):
 
-    curl -LO https://github.com/justlostintime/ShmMem/releases/download/v2.4.4-2/westwood-shmmem_2.4.4-0ubuntu2_all.deb
-    sudo apt install ./westwood-shmmem_2.4.4-0ubuntu2_all.deb
+    curl -LO https://github.com/justlostintime/ShmMem/releases/download/v2.4.4-3/westwood-shmmem_2.4.4-0ubuntu3_all.deb
+    sudo apt install ./westwood-shmmem_2.4.4-0ubuntu3_all.deb
 
 ## License
 
